@@ -12,10 +12,18 @@ public sealed record Archetype(string Id, string Name, string Tier, string Summa
 /// <summary>카드 한 장의 추천 점수.</summary>
 /// <param name="Base">방향이 없는 초반 덱 기준 픽 가치(0~100).</param>
 /// <param name="Fits">아키타입 ID → 그 덱으로 굳었을 때의 가치(0~100). 기본 점수와 다른 것만 들어 있다.</param>
-public sealed record CardScore(string Id, int Base, IReadOnlyDictionary<string, int> Fits, string Note);
+/// <param name="Upgrade">이 카드를 쓰는 덱에서 강화했을 때 좋아지는 정도(0~100).</param>
+public sealed record CardScore(string Id, int Base, IReadOnlyDictionary<string, int> Fits, string Note, int Upgrade = 50);
+
+/// <summary>유물 하나의 추천 점수.</summary>
+/// <param name="Base">평균적인 덱 기준 획득 가치(0~100).</param>
+/// <param name="Fits">아키타입 ID → 그 덱으로 굳었을 때의 가치(0~100). 기본 점수와 다른 것만 들어 있다.</param>
+public sealed record RelicScore(string Id, int Base, IReadOnlyDictionary<string, int> Fits, string Note);
 
 /// <summary>카드풀 하나(캐릭터 또는 colorless)에 대해 Claude가 만든 결과.</summary>
-public sealed record PoolMeta(string Pool, IReadOnlyList<Archetype> Archetypes, IReadOnlyList<CardScore> Cards);
+/// <param name="Relics">그 캐릭터가 얻을 수 있는 유물의 점수. null이면 아직 만들지 않았다(공용 카드풀은 항상 null).</param>
+public sealed record PoolMeta(string Pool, IReadOnlyList<Archetype> Archetypes, IReadOnlyList<CardScore> Cards,
+    IReadOnlyList<RelicScore>? Relics = null);
 
 /// <summary>디스크에 캐시하는 생성 결과 전체.</summary>
 /// <param name="GameVersion">생성에 쓴 게임 버전. 다르면 캐시를 버린다.</param>

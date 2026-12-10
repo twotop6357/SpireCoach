@@ -10,11 +10,16 @@ namespace SpireCoach.Core;
 /// <param name="Cost">기본 에너지 비용. 음수면 사용 불가 카드.</param>
 /// <param name="XCost">true면 X 비용(남은 에너지를 모두 사용).</param>
 /// <param name="Vars">설명문 자리표시자 이름 → 기본 수치(강화 전).</param>
+/// <param name="Upgrade">강화하면 바뀌는 것(예: "Damage+2, cost-1, +Retain"). 읽지 못했으면 빈 문자열.</param>
 public sealed record CardCode(int Cost, string Type, string Rarity, string Target, bool XCost,
-    IReadOnlyDictionary<string, decimal> Vars);
+    IReadOnlyDictionary<string, decimal> Vars, string Upgrade);
+
+/// <summary>게임 어셈블리의 유물 클래스 하나에서 읽은 값.</summary>
+/// <param name="Vars">설명문 자리표시자 이름 → 수치.</param>
+public sealed record RelicCode(string Rarity, IReadOnlyDictionary<string, decimal> Vars);
 
 /// <summary>
-/// 게임을 실행하지 않고 <c>sts2.dll</c>의 메타데이터와 IL에서 카드 수치와 카드풀 구성을 읽는다.
+/// 게임을 실행하지 않고 <c>sts2.dll</c>의 메타데이터와 IL에서 카드·유물 수치와 카드풀·유물풀 구성을 읽는다.
 /// 어셈블리를 로드하지 않으므로 게임 코드는 실행되지 않는다.
 /// </summary>
 public sealed class CardIlReader : IDisposable
@@ -22,6 +27,9 @@ public sealed class CardIlReader : IDisposable
     private const string CardsNamespace = "MegaCrit.Sts2.Core.Models.Cards";
     private const string PoolsNamespace = "MegaCrit.Sts2.Core.Models.CardPools";
     private const string CharactersNamespace = "MegaCrit.Sts2.Core.Models.Characters";
+    private const string RelicsNamespace = "MegaCrit.Sts2.Core.Models.Relics";
+    private const string RelicPoolsNamespace = "MegaCrit.Sts2.Core.Models.RelicPools";
+    private const string RelicPoolSuffix = "RelicPool";
 
     private static readonly OpCode[] OneByte = new OpCode[256];
     private static readonly OpCode[] TwoByte = new OpCode[256];
@@ -51,6 +59,7 @@ public sealed class CardIlReader : IDisposable
         var types = ReadEnum("CardType");
         var rarities = ReadEnum("CardRarity");
         var targets = ReadEnum("TargetType");
+        var keywords = ReadEnum("CardKeyword");
         var cards = new Dictionary<string, CardCode>();
 
         foreach (var type in TypesIn(CardsNamespace))
@@ -69,9 +78,38 @@ public sealed class CardIlReader : IDisposable
                 types.GetValueOrDefault(args[1], "Unknown"),
                 rarities.GetValueOrDefault(args[2], "Unknown"),
                 targets.GetValueOrDefault(args[3], "Unknown"),
-                xCost, ReadVars(type));
+                xCost, ReadVars(type), ReadUpgrade(type, keywords));
         }
         return cards;
+    }
+
+    /// <summary>유물 클래스 이름 → 희귀도와 수치.</summary>
+    public Dictionary<string, RelicCode> ReadRelics()
+    {
+        var rarities = ReadEnum("RelicRarity");
+        return TypesIn(RelicsNamespace).ToDictionary(
+            type => _md.GetString(type.Name),
+            type => new RelicCode(
+                Body(type, "get_Rarity").Select(IntConst).FirstOrDefault(v => v is not null) is int rarity
+                    ? rarities.GetValueOrDefault(rarity, "Unknown") : "Unknown",
+                ReadVars(type)));
+    }
+
+    /// <summary>유물풀 이름(예: shared, event, ironclad) → 그 풀의 유물 클래스 이름들.</summary>
+    public Dictionary<string, List<string>> ReadRelicPools()
+    {
+        var pools = new Dictionary<string, List<string>>();
+        foreach (var type in TypesIn(RelicPoolsNamespace))
+        {
+            var name = _md.GetString(type.Name);
+            var relics = Body(type, "GenerateAllRelics")
+                .Where(i => i.Op == OpCodes.Call).Select(i => Method(i.Operand))
+                .Where(m => m.Name == "Relic" && m.GenericArg is not null).Select(m => m.GenericArg!)
+                .Distinct().ToList();
+            if (name.EndsWith(RelicPoolSuffix) && relics.Count > 0)
+                pools[name[..^RelicPoolSuffix.Length].ToLowerInvariant()] = relics;
+        }
+        return pools;
     }
 
     /// <summary>카드풀 제목(예: ironclad, colorless) → 그 풀의 카드 클래스 이름들.</summary>
@@ -151,42 +189,91 @@ public sealed class CardIlReader : IDisposable
     private Dictionary<string, decimal> ReadVars(TypeDefinition type)
     {
         var vars = new Dictionary<string, decimal>();
-        var ints = new List<int>(); // 직전 변수 생성 이후 쌓인 정수 상수
-        decimal? pendingValue = null;
-        string? pendingName = null;
-
+        var constants = new Constants();
         foreach (var ins in Body(type, "get_CanonicalVars"))
         {
-            if (IntConst(ins) is int value) { ints.Add(value); continue; }
-            if (ins.Op == OpCodes.Ldstr) { pendingName = UserString(ins.Operand); continue; }
-            if (ins.Op == OpCodes.Ldsfld)
-            {
-                var (owner, field) = Field(ins.Operand);
-                if (owner == "Decimal")
-                    pendingValue = field switch { "One" => 1m, "Zero" => 0m, "MinusOne" => -1m, _ => pendingValue };
-                continue;
-            }
-            if (ins.Op != OpCodes.Newobj && ins.Op != OpCodes.Call) continue;
+            if (Track(constants, ins) || ins.Op != OpCodes.Newobj) continue;
 
             var method = Method(ins.Operand);
-            if (method.Type == "Decimal")
-            {
-                if (method.ParamCount == 1 && ints.Count > 0) pendingValue = ints[^1];
-                else if (method.ParamCount == 5 && ints.Count >= 5)
-                    pendingValue = new decimal(ints[^5], ints[^4], ints[^3], ints[^2] != 0, (byte)ints[^1]);
-            }
-            else if (ins.Op == OpCodes.Newobj && method.Type.Contains("Var"))
-            {
-                // 이름 규칙: 명시한 문자열 > PowerVar<T>의 T 이름 > 타입 이름에서 "Var"를 뗀 것
-                var name = pendingName ?? method.GenericArg ?? method.Type.Split('`')[0].Replace("Var", "");
-                var number = pendingValue ?? (ints.Count > 0 ? ints[^1] : (decimal?)null);
-                if (number is decimal d) vars.TryAdd(name, d);
-                pendingValue = null;
-                pendingName = null;
-                ints.Clear();
-            }
+            if (!method.Type.Contains("Var")) continue;
+            // 이름 규칙: 명시한 문자열 > PowerVar<T>의 T 이름 > 타입 이름에서 "Var"를 뗀 것
+            var name = constants.Text ?? method.GenericArg ?? method.Type.Split('`')[0].Replace("Var", "");
+            if (constants.Number is decimal number) vars.TryAdd(name, number);
+            constants.Clear();
         }
         return vars;
+    }
+
+    // OnUpgrade가 바꾸는 것을 "Damage+2, cost-1, +Retain" 꼴로 요약한다. 모르는 호출은 건너뛴다.
+    private string ReadUpgrade(TypeDefinition type, Dictionary<int, string> keywords)
+    {
+        var changes = new List<string>();
+        var constants = new Constants();
+        string? variable = null; // 직전에 고른 동적 변수 이름
+        foreach (var ins in Body(type, "OnUpgrade"))
+        {
+            if (Track(constants, ins) || (ins.Op != OpCodes.Call && ins.Op != OpCodes.Callvirt)) continue;
+
+            var method = Method(ins.Operand);
+            if (method.Type == "DynamicVarSet" && method.Name.StartsWith("get_"))
+            {
+                variable = method.Name == "get_Item" ? constants.Text : method.Name["get_".Length..];
+                constants.Clear();
+            }
+            else if (method.Name is "UpgradeValueBy" or "UpgradeBy" && constants.Number is decimal delta)
+            {
+                var target = method.Name == "UpgradeBy" ? "cost" : variable ?? "value";
+                changes.Add(target + delta.ToString("+0.##;-0.##", System.Globalization.CultureInfo.InvariantCulture));
+                constants.Clear();
+            }
+            else if (method.Name is "AddKeyword" or "RemoveKeyword" && constants.Ints.Count > 0)
+            {
+                changes.Add((method.Name == "AddKeyword" ? "+" : "-") + keywords.GetValueOrDefault(constants.Ints[^1], "keyword"));
+                constants.Clear();
+            }
+        }
+        return string.Join(", ", changes);
+    }
+
+    // IL을 순서대로 읽으면서 스택에 올라온 상수(정수, decimal, 문자열)를 기억해 두는 곳.
+    private sealed class Constants
+    {
+        public readonly List<int> Ints = [];
+        public decimal? Decimal;
+        public string? Text;
+
+        // 가장 최근 숫자. decimal로 만들어진 값이 있으면 그것, 없으면 마지막 정수.
+        public decimal? Number => Decimal ?? (Ints.Count > 0 ? Ints[^1] : null);
+
+        public void Clear()
+        {
+            Ints.Clear();
+            Decimal = null;
+            Text = null;
+        }
+    }
+
+    // 상수를 올리거나 decimal을 만드는 명령이면 기억하고 true를 돌려준다.
+    private bool Track(Constants constants, Instruction ins)
+    {
+        if (IntConst(ins) is int value) { constants.Ints.Add(value); return true; }
+        if (ins.Op == OpCodes.Ldstr) { constants.Text = UserString(ins.Operand); return true; }
+        if (ins.Op == OpCodes.Ldsfld)
+        {
+            var (owner, field) = Field(ins.Operand);
+            if (owner != "Decimal") return false;
+            constants.Decimal = field switch { "One" => 1m, "Zero" => 0m, "MinusOne" => -1m, _ => constants.Decimal };
+            return true;
+        }
+        if (ins.Op != OpCodes.Newobj && ins.Op != OpCodes.Call) return false;
+
+        var method = Method(ins.Operand);
+        if (method.Type != "Decimal") return false;
+        var ints = constants.Ints;
+        if (method.ParamCount == 1 && ints.Count > 0) constants.Decimal = ints[^1];
+        else if (method.ParamCount == 5 && ints.Count >= 5)
+            constants.Decimal = new decimal(ints[^5], ints[^4], ints[^3], ints[^2] != 0, (byte)ints[^1]);
+        return true;
     }
 
     // 열거형의 값 → 이름. 네임스페이스가 바뀌어도 찾도록 이름만으로 고른다.

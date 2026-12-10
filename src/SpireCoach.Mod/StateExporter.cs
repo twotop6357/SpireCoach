@@ -2,6 +2,14 @@ using System.Text.Json;
 
 namespace SpireCoach.Mod;
 
+/// <summary>지금 떠 있는 선택 화면 하나.</summary>
+/// <param name="Kind">"cards"(덱에 넣을 카드 선택), "relics"(유물 선택), "upgrade"(강화할 카드 선택).</param>
+/// <param name="Options">선택지의 카드 또는 유물 ID.</param>
+/// <param name="Min">반드시 골라야 하는 개수. 0이면 넘길 수 있다.</param>
+/// <param name="Max">고를 수 있는 최대 개수.</param>
+/// <param name="InCombat">true면 전투 중에 뜬 선택이라 고른 카드가 덱에 남지 않을 수 있다.</param>
+internal sealed record Choice(string Kind, IReadOnlyList<string> Options, int Min, int Max, bool InCombat);
+
 /// <summary>오버레이가 읽을 현재 게임 상태를 JSON 파일로 내보낸다.</summary>
 internal static class StateExporter
 {
@@ -13,13 +21,18 @@ internal static class StateExporter
     private static string? _lastJson;
 
     /// <summary>
-    /// 상태를 쓴다. 형식: <c>{"character":"IRONCLAD","deck":["BASH"],"reward":["ANGER"]}</c>
+    /// 상태를 쓴다. 형식:
+    /// <c>{"character":"IRONCLAD","deck":["BASH"],"relics":["BURNING_BLOOD"],"choice":{"kind":"cards","options":["ANGER"],"min":0,"max":1,"inCombat":false}}</c>
     /// </summary>
     /// <param name="character">내 캐릭터 ID. 런 중이 아니면 null.</param>
-    /// <param name="reward">지금 떠 있는 보상 카드 ID. 보상 화면이 아니면 null.</param>
-    public static void Write(string? character, IEnumerable<string> deck, IReadOnlyList<string>? reward)
+    /// <param name="choice">지금 떠 있는 선택 화면. 없으면 null.</param>
+    public static void Write(string? character, IEnumerable<string> deck, IEnumerable<string> relics, Choice? choice)
     {
-        var json = JsonSerializer.Serialize(new { character, deck, reward });
+        var json = JsonSerializer.Serialize(new
+        {
+            character, deck, relics,
+            choice = choice is null ? null : new { kind = choice.Kind, options = choice.Options, min = choice.Min, max = choice.Max, inCombat = choice.InCombat },
+        });
         if (json == _lastJson) return;
 
         // 임시 파일에 쓴 뒤 교체해, 오버레이가 반쯤 쓰인 파일을 읽지 않게 한다.

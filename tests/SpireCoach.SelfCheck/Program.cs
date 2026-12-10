@@ -1,4 +1,4 @@
-﻿// 자체 검사: 외부 패키지 없이 핵심 로직을 확인한다. 실패가 하나라도 있으면 종료 코드 1.
+// 자체 검사: 외부 패키지 없이 핵심 로직을 확인한다. 실패가 하나라도 있으면 종료 코드 1.
 // 게임 파일이 필요한 검사는 게임이 설치되어 있을 때만 돌린다(게임은 실행하지 않는다).
 using SpireCoach.Core;
 
@@ -17,6 +17,7 @@ Check(CardCatalog.Render("Draw {Cards} {Cards:plural:card|cards}.", vars) == "Dr
 Check(CardCatalog.Render("Hit {HitCount:choose(2):twice|{HitCount:diff()} times}.", vars) == "Hit twice.", "render: nested choose");
 Check(CardCatalog.Render("Upgrade {IfUpgraded:show:ALL cards|a card}.{InCombat:\n(Deals {Calc:diff()})|}", vars)
       == "Upgrade a card.", "render: upgrade and in-combat branches dropped");
+Check(CardCatalog.Render("Upgrade {IfUpgraded:show:ALL cards|a card}.", vars, upgraded: true) == "Upgrade ALL cards.", "render: upgraded text");
 Check(CardCatalog.Render("Gain {energyPrefix:energyIcons(1)}. Lose {Unknown:diff()} HP.", vars) == "Gain 1 Energy. Lose X HP.",
     "render: energy icons and unknown variable");
 Check(CardCatalog.Slugify("PactsEnd") == "PACTS_END" && CardCatalog.Slugify("StrikeIronclad") == "STRIKE_IRONCLAD", "slugify");
@@ -43,6 +44,37 @@ else
     Check(catalog.Cards.Count(c => c.Pool == "ironclad") == 90, "catalog: ironclad pool has 90 cards");
     Check(catalog.CharacterPools.Contains("ironclad") && !catalog.CharacterPools.Contains("colorless"), "catalog: character pools");
     Check(catalog.Cards.Count(c => c.Cost == "?") * 20 < catalog.Cards.Count, "catalog: under 5% of cards have unread stats");
+    Check(bash?.Upgrade == "Damage+2, Vulnerable+1", $"catalog: Bash upgrade ({bash?.Upgrade})");
+    var noUpgrade = catalog.Cards.Where(c => catalog.CharacterPools.Contains(c.Pool) && c.Upgrade.Length == 0).Select(c => c.Id).ToList();
+    Console.WriteLine($"INFO character cards without readable upgrade: {noUpgrade.Count} ({string.Join(", ", noUpgrade.Take(8))})");
+    Console.WriteLine($"INFO upgrade samples: {string.Join(" | ", catalog.Cards.Where(c => c.Upgrade.Contains("cost") || c.Upgrade.Contains('-')).Take(5).Select(c => $"{c.Id}: {c.Upgrade}"))}");
+    foreach (var pool in catalog.Relics.GroupBy(r => r.Pool))
+        Console.WriteLine($"INFO   relics {pool.Key,-12} {pool.Count(),3}, rarity unread {pool.Count(r => r.Rarity == "Unknown"),2}, unresolved text {pool.Count(r => r.Text.Contains(" X ") || r.Text.Length == 0),2}, no korean name {pool.Count(r => r.NameKo == r.NameEn),2}");
+    var burningBlood = catalog.Relics.FirstOrDefault(r => r.Id == "BURNING_BLOOD");
+    Check(burningBlood is { Pool: "ironclad", Rarity: "Starter", NameEn: "Burning Blood" } && burningBlood.NameKo != burningBlood.NameEn,
+        $"catalog: Burning Blood ({burningBlood?.Rarity}, {burningBlood?.Text})");
+    Check(catalog.Relics.FirstOrDefault(r => r.Id == "AKABEKO") is { Pool: "shared", Rarity: "Uncommon", Text: "At the start of each combat, gain 8 Vigor." },
+        $"catalog: Akabeko text ({catalog.Relics.FirstOrDefault(r => r.Id == "AKABEKO")?.Text})");
+    // 한글 이름과 용어는 게임 한국어판 파일의 표기 그대로여야 한다(지어낸 번역 금지)
+    Check(bash?.NameKo == "강타" && burningBlood?.NameKo == "불타는 혈액", $"catalog: Korean names come from the game ({bash?.NameKo}, {burningBlood?.NameKo})");
+    Check(CardCatalog.Slugify("IAmInvincible") == "I_AM_INVINCIBLE" && CardCatalog.Slugify("ExpectAFight") == "EXPECT_A_FIGHT" && CardCatalog.Slugify("PactsEnd") == "PACTS_END",
+        "slugify: follows the game rule for consecutive capitals");
+    Check(catalog.Cards.FirstOrDefault(c => c.Id == "I_AM_INVINCIBLE")?.NameKo == "나는 무적이다" && catalog.Cards.FirstOrDefault(c => c.Id == "EXPECT_A_FIGHT")?.NameKo == "싸움 준비",
+        "catalog: cards with consecutive capitals get their Korean names");
+    var dagger = catalog.Cards.FirstOrDefault(c => c.Id == "DINGY_DAGGER");
+    Check(dagger is { NameEn: "Dingy Dagger" } && dagger.NameKo != dagger.NameEn, $"catalog: card whose name changes with upgrades uses its base name ({dagger?.NameKo})");
+    var unnamed = catalog.Cards.Where(c => c.Text.Length == 0).Select(c => c.Id).Concat(catalog.Relics.Where(r => r.Text.Length == 0).Select(r => r.Id)).ToList();
+    Console.WriteLine($"INFO cards and relics without a description in the game files: {unnamed.Count} ({string.Join(", ", unnamed.Take(10))})");
+    var noHangul = catalog.Cards.Where(c => !c.NameKo.Any(ch => ch is >= (char)0xAC00 and <= (char)0xD7A3)).Select(c => c.NameKo).ToList();
+    Check(noHangul.All(name => name is "FTL" or "Hello World" or "Null"), $"catalog: every card has a Korean name except the three the game keeps in English ({string.Join(", ", noHangul)})");
+    Check(catalog.Relics.All(r => r.NameKo.Any(ch => ch is >= (char)0xAC00 and <= (char)0xD7A3)), "catalog: every relic has a Korean name");
+    string? Term(string key) => catalog.Terms.FirstOrDefault(t => t.Key == key)?.NameKo;
+    Check(Term("ETHEREAL") == "휘발성" && Term("EXHAUST") == "소멸" && Term("INNATE") == "선천성" && Term("RETAIN") == "보존"
+          && Term("VULNERABLE") == "취약" && Term("WEAK") == "약화" && Term("STRENGTH") == "힘",
+        $"catalog: official Korean keyword and status names ({catalog.Terms.Count} terms)");
+    var forIronclad = catalog.RelicsFor("ironclad");
+    Check(forIronclad.Any(r => r.Pool == "event") && forIronclad.Count(r => r.Pool is not ("shared" or "event")) == 8,
+        $"catalog: relics for a character = shared + event + own ({forIronclad.Count})");
     Check(catalog.CharacterPools.All(p => catalog.CharacterNames.ContainsKey(p.ToUpperInvariant())),
         $"catalog: every character has a Korean name ({string.Join(", ", catalog.CharacterPools.Select(p => catalog.CharacterNames.GetValueOrDefault(p.ToUpperInvariant(), "?")))})");
 }
@@ -52,20 +84,24 @@ CardInfo Card(string id, string pool, string rarity = "Common") => new(id, pool,
 var testCatalog = new CardCatalog(
     [Card("STRIKE", "hero", "Basic"), Card("FLEX", "hero"), Card("LIMIT", "hero"), Card("WALL", "hero"), Card("POKE", "hero"),
      Card("SWIFT", "colorless")],
-    ["hero"]);
+    ["hero"])
+{
+    Relics = [new("ANCHOR", "shared", "ANCHOR_KO", "Anchor", "Common", "text"), new("GIRYA", "hero", "GIRYA_KO", "Girya", "Rare", "text"),
+              new("OTHER", "villain", "OTHER_KO", "Other", "Rare", "text")],
+};
 const string heroJson = """
     {"archetypes":[
        {"id":"strength","name":"힘","tier":"S","summary":"힘을 쌓는다","core_cards":["LIMIT","FLEX","GHOST"]},
        {"id":"block","name":"방어","tier":"B","summary":"막는다","core_cards":["WALL"]}],
      "cards":[
        {"id":"STRIKE","base":20,"fits":[{"archetype":"strength","score":90}],"note":"기본"},
-       {"id":"FLEX","base":60,"fits":[{"archetype":"strength","score":100}],"note":"힘"},
+       {"id":"FLEX","base":60,"upgrade":90,"fits":[{"archetype":"strength","score":100}],"note":"힘"},
        {"id":"LIMIT","base":55,"fits":[{"archetype":"strength","score":250},{"archetype":"nope","score":90}],"note":"힘 두 배"},
        {"id":"WALL","base":65,"fits":[{"archetype":"block","score":95}],"note":"방어"},
        {"id":"GHOST","base":99,"fits":[],"note":"없는 카드"}]}
     """;
 var fake = new FakeLlm { Json = heroJson };
-var generator = new MetaGenerator(fake);
+var generator = new MetaGenerator(fake) { Terms = [new("EXHAUST", "Exhaust", "소멸")] };
 var heroCards = testCatalog.Cards.Where(c => c.Pool == "hero").ToList();
 var hero = await generator.GenerateAsync("hero", true, heroCards, "", "v1", CancellationToken.None);
 Check(hero.Cards.Count == 5 && hero.Cards.All(c => c.Id != "GHOST"), "generator: unknown card dropped, every pool card present");
@@ -73,6 +109,14 @@ Check(hero.Cards.Single(c => c.Id == "POKE") is { Base: 50, Fits.Count: 0 }, "ge
 var limit = hero.Cards.Single(c => c.Id == "LIMIT");
 Check(limit.Fits.Count == 1 && limit.Fits["strength"] == 100, "generator: score clamped, unknown archetype dropped");
 Check(hero.Archetypes[0].CoreCards.SequenceEqual(["LIMIT", "FLEX"]), "generator: unknown core card dropped");
+Check(fake.LastUser.Contains("Exhaust = 소멸") && fake.LastUser.Contains("FLEX | FLEX | FLEX_KO") && fake.LastUser.Contains("never translate a name yourself"),
+    "generator: prompt carries the game's Korean names and official terms");
+Check(hero.Cards.Single(c => c.Id == "FLEX").Upgrade == 90 && hero.Cards.Single(c => c.Id == "STRIKE").Upgrade == 50,
+    "generator: upgrade value read, neutral when missing");
+var heroRelics = await generator.GenerateRelicsAsync("hero", hero.Archetypes, testCatalog.RelicsFor("hero"), "", "v1", CancellationToken.None);
+Check(heroRelics.Select(r => r.Id).SequenceEqual(["ANCHOR", "GIRYA"]), "generator: only this character's relics, unknown relic dropped");
+Check(heroRelics[1] is { Base: 40 } && heroRelics[1].Fits["strength"] == 100 && heroRelics[0].Fits["block"] == 95,
+    "generator: relic fits validated against the character's archetypes");
 fake.Json = """{"archetypes":[],"cards":[{"id":"FLEX","base":1,"fits":[],"note":""}]}""";
 bool rejected = false;
 try { await generator.GenerateAsync("hero", true, heroCards, "", "v1", CancellationToken.None); }
@@ -87,36 +131,91 @@ try
     fake.Calls = 0;
     var service = new MetaService(store, generator);
     var built = await service.EnsureAsync(testCatalog, "v1", "hero", null, CancellationToken.None);
-    Check(fake.Calls == 3 && built.Pools.Count == 2 && built.ResearchNotes == "notes", "service: research + hero + colorless generated once");
+    Check(fake.Calls == 4 && built.Pools.Count == 2 && built.ResearchNotes == "notes" && built.Pools[0].Relics?.Count == 2 && built.Pools[1].Relics is null,
+        "service: research + hero cards + hero relics + colorless generated once");
     await service.EnsureAsync(testCatalog, "v1", "hero", null, CancellationToken.None);
-    Check(fake.Calls == 3, "service: second call is served from cache without the model");
+    Check(fake.Calls == 4, "service: second call is served from cache without the model");
+    store.Save(built with { Pools = built.Pools.Select(p => p with { Relics = null }).ToList() });
+    Check(!MetaService.IsComplete(testCatalog, store.Load("v1"), "hero") && MetaService.IsComplete(testCatalog, store.Load("v1"), "colorless"),
+        "service: character pool without relic scores is incomplete");
+    built = await service.EnsureAsync(testCatalog, "v1", "hero", null, CancellationToken.None);
+    Check(fake.Calls == 5 && built.Pools[0].Relics?.Count == 2, "service: cache from before relic scores is completed with one call");
     Check(store.Load("v2").Pools.Count == 0, "store: cache from another game version is ignored");
     File.WriteAllText(cachePath, "{ broken");
     Check(store.Load("v1").Pools.Count == 0, "store: corrupted cache is treated as empty");
 
     var advisor = new Advisor(testCatalog, built);
     Check(advisor.TierList("HERO").Select(a => a.Tier).SequenceEqual(["S", "B"]), "advisor: tier list sorted, character id is case-insensitive");
-    var early = advisor.ScoreRewards("HERO", ["STRIKE", "STRIKE"], ["LIMIT", "WALL"]);
-    Check(early[0] is { Id: "WALL", Score: 65 } && early[1].Score == 55, "advisor: no direction yet -> base scores (starter cards ignored)");
-    var committed = advisor.ScoreRewards("HERO", ["STRIKE", "FLEX", "FLEX", "FLEX", "FLEX"], ["LIMIT", "WALL", "SWIFT"]);
+    RunContext Run(string[] deck, string[]? relics = null, AdvisorMode mode = AdvisorMode.Flexible, string? target = null) =>
+        new("HERO", deck, relics ?? [], mode, target);
+
+    // 유연성 모드: 고른 것에 따라 방향이 정해진다
+    var early = advisor.Cards(Run(["STRIKE", "STRIKE"]), ["LIMIT", "WALL"], 0, 1).Options;
+    Check(early[0] is { Id: "WALL", Score: 65, Pick: true } && early[1] is { Score: 55, Pick: false },
+        "advisor: no direction yet -> base scores (starter cards ignored), best one picked");
+    var committed = advisor.Cards(Run(["STRIKE", "FLEX", "FLEX", "FLEX", "FLEX"]), ["LIMIT", "WALL", "SWIFT"], 0, 1).Options;
     Check(committed[0] is { Id: "LIMIT", Score: 100, Grade: "S" }, "advisor: committed deck raises the on-plan card to its fit");
     Check(committed.Single(a => a.Id == "WALL").Score == 50, "advisor: off-plan card is penalised");
     Check(committed.Single(a => a.Id == "SWIFT").Name == "SWIFT_KO", "advisor: colorless card is scored and named");
-    var direction = advisor.Directions("HERO", ["FLEX", "FLEX"]);
+    var direction = advisor.Directions(Run(["FLEX", "FLEX"]));
     Check(direction.Count == 1 && direction[0] is { Name: "힘", Progress: 50 } && direction[0].NextCards.SequenceEqual(["LIMIT_KO"]),
         "advisor: direction shows progress and missing core cards");
-    Check(advisor.Directions("HERO", ["STRIKE"]) is [{ Tier: "S", Progress: 0 }], "advisor: no evidence -> best tier deck at 0%");
-    Check(advisor.ScoreRewards("NOBODY", [], ["WHAT"]) is [{ Score: 50, Note: "데이터 없음" }], "advisor: unknown character and card do not throw");
+    Check(advisor.Directions(Run(["STRIKE"])) is [{ Tier: "S", Progress: 0 }], "advisor: no evidence -> best tier deck at 0%");
+    Check(advisor.Cards(new("NOBODY", [], []), ["WHAT"], 0, 1).Options is [{ Score: 50, Note: "데이터 없음" }],
+        "advisor: unknown character and card do not throw");
+
+    // 넘기기와 여러 장 선택
+    Check(advisor.Cards(Run([]), ["STRIKE"], 0, 1) is { Skip: true, Options: [{ Pick: false, Score: 20 }] }, "advisor: weak reward -> skip");
+    Check(advisor.Cards(Run([]), ["STRIKE"], 1, 1) is { Skip: false, Options: [{ Pick: true }] }, "advisor: forced choice is never skipped");
+    var four = advisor.Cards(Run(["STRIKE"]), ["LIMIT", "WALL", "POKE", "SWIFT"], 0, 1);
+    Check(four.Options.Count == 4 && four.Options.Count(a => a.Pick) == 1 && four.Options[0].Id == "SWIFT", "advisor: four options, one pick");
+    var two = advisor.Cards(Run(["STRIKE"]), ["LIMIT", "WALL", "POKE", "SWIFT"], 0, 2);
+    Check(two.Options.Where(a => a.Pick).Select(a => a.Id).SequenceEqual(["SWIFT", "WALL"]) && !two.Skip, "advisor: pick two of four");
+    var partial = advisor.Cards(Run([]), ["STRIKE", "WALL", "STRIKE"], 0, 3);
+    Check(partial.Options.Count(a => a.Pick) == 1 && partial.Options.Count == 3, "advisor: stops picking when the rest would hurt the deck");
+    Check(advisor.Cards(Run([]), ["STRIKE", "POKE"], 2, 2).Options.All(a => a.Pick), "advisor: n of n -> everything picked");
+    var synergy = advisor.Cards(Run(["FLEX", "FLEX"]), ["FLEX", "FLEX", "LIMIT", "WALL"], 0, 3);
+    Check(synergy.Options.Where(a => a.Pick).Select(a => a.Id).SequenceEqual(["FLEX", "FLEX", "LIMIT"]) && synergy.Options[2].Score == 100,
+        "advisor: later picks are rescored with earlier picks in the deck");
+
+    // 대깨 모드: 정한 덱 하나에 맞춘다
+    var blockRun = Run(["STRIKE"], mode: AdvisorMode.Committed, target: "block");
+    Check(advisor.Cards(blockRun, ["LIMIT", "WALL"], 0, 1).Options is [{ Id: "WALL", Score: 95, Pick: true }, { Id: "LIMIT", Score: 40 }],
+        "advisor: committed mode scores for the chosen deck from the first floor");
+    Check(advisor.Cards(blockRun, ["LIMIT"], 0, 1).Skip && !advisor.Cards(Run(["STRIKE"]), ["LIMIT"], 0, 1).Skip,
+        "advisor: card that the flexible mode takes is skipped when it does not fit the chosen deck");
+    Check(advisor.Directions(Run(["FLEX", "FLEX"], mode: AdvisorMode.Committed, target: "block")) is [{ Name: "방어", Progress: 0 }],
+        "advisor: committed mode shows only the chosen deck");
+    Check(advisor.Target(Run(["WALL"], mode: AdvisorMode.Committed))?.Id == "block" && advisor.Target(Run([], mode: AdvisorMode.Committed, target: "gone"))?.Id == "strength"
+          && advisor.Target(Run(["WALL"])) is null,
+        "advisor: default target = closest deck, then best tier; none in flexible mode");
+
+    // 유물
+    Check(advisor.Relics(Run([]), ["GIRYA", "ANCHOR", "WHO"], 0, 1).Options is
+            [{ Id: "ANCHOR", Name: "ANCHOR_KO", Score: 70, Pick: true }, { Id: "WHO", Score: 50, Note: "데이터 없음" }, { Id: "GIRYA", Score: 40 }],
+        "advisor: relics scored by base value without a direction");
+    Check(advisor.Relics(Run([], mode: AdvisorMode.Committed, target: "strength"), ["GIRYA", "ANCHOR"], 0, 1).Options is
+            [{ Id: "GIRYA", Score: 100, Pick: true }, { Id: "ANCHOR", Score: 70 }],
+        "advisor: relic that fits the chosen deck wins, others keep their base value");
+    Check(advisor.Directions(Run([], relics: ["GIRYA"])) is [{ Name: "힘", Progress: 25 }], "advisor: owned relics count as direction evidence");
+
+    // 강화
+    var upgrades = advisor.Upgrades(Run(["STRIKE", "FLEX", "FLEX", "WALL"]), ["STRIKE", "FLEX", "FLEX", "WALL"], 1);
+    Check(upgrades.Options.Select(a => a.Id).SequenceEqual(["FLEX", "WALL", "STRIKE"]) && upgrades.Options[0] is { Score: 75, Pick: true }
+          && !upgrades.Options[1].Pick && !upgrades.Skip,
+        $"advisor: upgrade ranks by upgrade value and card value, duplicates merged ({string.Join(", ", upgrades.Options.Select(a => $"{a.Id} {a.Score}"))})");
 }
 finally
 {
     File.Delete(cachePath);
 }
 
-var state = GameState.Parse("""{"character":"IRONCLAD","deck":["BASH","BASH"],"reward":null}""");
-Check(state is { Character: "IRONCLAD", Deck.Count: 2, Reward: null }, "state: parse without reward");
-Check(GameState.Parse("""{"character":null,"deck":null,"reward":["A"]}""") is { Character: null, Deck.Count: 0, Reward.Count: 1 },
-    "state: nulls tolerated");
+var state = GameState.Parse("""{"character":"IRONCLAD","deck":["BASH","BASH"],"relics":["BURNING_BLOOD"],"choice":null}""");
+Check(state is { Character: "IRONCLAD", Deck.Count: 2, Relics.Count: 1, Choice: null }, "state: parse without a choice");
+Check(GameState.Parse("""{"character":"A","deck":[],"relics":[],"choice":{"kind":"cards","options":["X","Y","X"],"min":2,"max":3,"inCombat":true}}""").Choice
+        is { Kind: GameChoice.Cards, Options.Count: 3, Min: 2, Max: 3, InCombat: true }, "state: choice parsed");
+Check(GameState.Parse("""{"character":null,"deck":null,"reward":["A"],"choice":{"kind":"relics","options":[]}}""") is { Character: null, Deck.Count: 0, Relics.Count: 0, Choice: null },
+    "state: nulls, old fields and empty choice tolerated");
 Check(GameState.TryRead(Path.Combine(Path.GetTempPath(), "spirecoach-no-such-file.json")) is null, "state: missing file -> null");
 
 // 오버레이가 파일을 연 동안 Windows는 임시 파일 교체를 거부하므로 모드는 그때 덮어쓴다.
@@ -124,9 +223,9 @@ Check(GameState.TryRead(Path.Combine(Path.GetTempPath(), "spirecoach-no-such-fil
 var statePath = Path.Combine(Path.GetTempPath(), $"spirecoach-state-{Guid.NewGuid():N}.json");
 try
 {
-    File.WriteAllText(statePath, """{"character":"OLD","deck":[],"reward":null}""");
+    File.WriteAllText(statePath, """{"character":"OLD","deck":[]}""");
     using (new FileStream(statePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-        File.WriteAllText(statePath, """{"character":"NEW","deck":[],"reward":null}""");
+        File.WriteAllText(statePath, """{"character":"NEW","deck":[]}""");
     Check(GameState.TryRead(statePath)?.Character == "NEW", "state: file can be overwritten while a reader has it open");
     File.WriteAllText(statePath, """{"character":"NE""");
     Check(GameState.TryRead(statePath) is null, "state: half-written file -> null");
@@ -144,11 +243,20 @@ sealed class FakeLlm : ILlm
 {
     public string Json = "";
     public int Calls;
+    public string LastUser = "";
 
     public Task<string> AskAsync(string system, string user, string? jsonSchema, bool webSearch, CancellationToken ct)
     {
         Calls++;
+        LastUser = user;
         if (jsonSchema is null) return Task.FromResult("notes");
+        if (user.Contains("Relics this character can obtain"))
+            return Task.FromResult("""
+                {"relics":[
+                  {"id":"ANCHOR","base":70,"fits":[{"archetype":"block","score":95}],"note":"방어"},
+                  {"id":"GIRYA","base":40,"fits":[{"archetype":"strength","score":300}],"note":"힘"},
+                  {"id":"OTHER","base":99,"fits":[],"note":"남의 유물"}]}
+                """);
         return Task.FromResult(user.Contains("Card pool: colorless")
             ? """{"archetypes":[],"cards":[{"id":"SWIFT","base":70,"fits":[],"note":"범용"}]}"""
             : Json);
