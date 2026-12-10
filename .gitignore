@@ -1,0 +1,76 @@
+# .NET (WPF + 클래스 라이브러리) 프로젝트용. Unity 프로젝트가 아니므로
+# 소스인 *.csproj 는 무시하지 않는다.
+
+# 빌드 결과물
+bin/
+obj/
+dist/
+publish/
+*.pdb
+*.mdb
+
+# Visual Studio
+/.vs/
+*.user
+*.userosscache
+*.suo
+*.userprefs
+*.sln.docstates
+
+# JetBrains Rider
+/.idea/
+*.sln.DotSettings.user
+*.iml
+.consulo/
+
+# VS Code
+/.vscode/
+
+# 기타 에디터·병합 잔여물
+*.swp
+*.swo
+*~
+.history/
+*.orig
+*.rej
+*.bak
+*.tmp
+
+# Windows
+Thumbs.db
+ehthumbs.db
+desktop.ini
+$RECYCLE.BIN/
+*.lnk
+
+# macOS
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+.AppleDouble
+
+# AI·에이전트 도구 개인 파일
+.claude/settings.local.json
+CLAUDE.local.md
+.serena/
+graphify-out/
+.aider*
+
+# 로그
+*.log
+
+# 비밀 정보
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+credentials*.json
+
+# 기타 스택 의존성·캐시
+node_modules/
+__pycache__/
+.venv/
