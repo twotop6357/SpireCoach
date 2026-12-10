@@ -55,6 +55,23 @@ else
         $"catalog: Burning Blood ({burningBlood?.Rarity}, {burningBlood?.Text})");
     Check(catalog.Relics.FirstOrDefault(r => r.Id == "AKABEKO") is { Pool: "shared", Rarity: "Uncommon", Text: "At the start of each combat, gain 8 Vigor." },
         $"catalog: Akabeko text ({catalog.Relics.FirstOrDefault(r => r.Id == "AKABEKO")?.Text})");
+    // 한글 이름과 용어는 게임 한국어판 파일의 표기 그대로여야 한다(지어낸 번역 금지)
+    Check(bash?.NameKo == "강타" && burningBlood?.NameKo == "불타는 혈액", $"catalog: Korean names come from the game ({bash?.NameKo}, {burningBlood?.NameKo})");
+    Check(CardCatalog.Slugify("IAmInvincible") == "I_AM_INVINCIBLE" && CardCatalog.Slugify("ExpectAFight") == "EXPECT_A_FIGHT" && CardCatalog.Slugify("PactsEnd") == "PACTS_END",
+        "slugify: follows the game rule for consecutive capitals");
+    Check(catalog.Cards.FirstOrDefault(c => c.Id == "I_AM_INVINCIBLE")?.NameKo == "나는 무적이다" && catalog.Cards.FirstOrDefault(c => c.Id == "EXPECT_A_FIGHT")?.NameKo == "싸움 준비",
+        "catalog: cards with consecutive capitals get their Korean names");
+    var dagger = catalog.Cards.FirstOrDefault(c => c.Id == "DINGY_DAGGER");
+    Check(dagger is { NameEn: "Dingy Dagger" } && dagger.NameKo != dagger.NameEn, $"catalog: card whose name changes with upgrades uses its base name ({dagger?.NameKo})");
+    var unnamed = catalog.Cards.Where(c => c.Text.Length == 0).Select(c => c.Id).Concat(catalog.Relics.Where(r => r.Text.Length == 0).Select(r => r.Id)).ToList();
+    Console.WriteLine($"INFO cards and relics without a description in the game files: {unnamed.Count} ({string.Join(", ", unnamed.Take(10))})");
+    var noHangul = catalog.Cards.Where(c => !c.NameKo.Any(ch => ch is >= (char)0xAC00 and <= (char)0xD7A3)).Select(c => c.NameKo).ToList();
+    Check(noHangul.All(name => name is "FTL" or "Hello World" or "Null"), $"catalog: every card has a Korean name except the three the game keeps in English ({string.Join(", ", noHangul)})");
+    Check(catalog.Relics.All(r => r.NameKo.Any(ch => ch is >= (char)0xAC00 and <= (char)0xD7A3)), "catalog: every relic has a Korean name");
+    string? Term(string key) => catalog.Terms.FirstOrDefault(t => t.Key == key)?.NameKo;
+    Check(Term("ETHEREAL") == "휘발성" && Term("EXHAUST") == "소멸" && Term("INNATE") == "선천성" && Term("RETAIN") == "보존"
+          && Term("VULNERABLE") == "취약" && Term("WEAK") == "약화" && Term("STRENGTH") == "힘",
+        $"catalog: official Korean keyword and status names ({catalog.Terms.Count} terms)");
     var forIronclad = catalog.RelicsFor("ironclad");
     Check(forIronclad.Any(r => r.Pool == "event") && forIronclad.Count(r => r.Pool is not ("shared" or "event")) == 8,
         $"catalog: relics for a character = shared + event + own ({forIronclad.Count})");
@@ -84,7 +101,7 @@ const string heroJson = """
        {"id":"GHOST","base":99,"fits":[],"note":"없는 카드"}]}
     """;
 var fake = new FakeLlm { Json = heroJson };
-var generator = new MetaGenerator(fake);
+var generator = new MetaGenerator(fake) { Terms = [new("EXHAUST", "Exhaust", "소멸")] };
 var heroCards = testCatalog.Cards.Where(c => c.Pool == "hero").ToList();
 var hero = await generator.GenerateAsync("hero", true, heroCards, "", "v1", CancellationToken.None);
 Check(hero.Cards.Count == 5 && hero.Cards.All(c => c.Id != "GHOST"), "generator: unknown card dropped, every pool card present");
@@ -92,6 +109,8 @@ Check(hero.Cards.Single(c => c.Id == "POKE") is { Base: 50, Fits.Count: 0 }, "ge
 var limit = hero.Cards.Single(c => c.Id == "LIMIT");
 Check(limit.Fits.Count == 1 && limit.Fits["strength"] == 100, "generator: score clamped, unknown archetype dropped");
 Check(hero.Archetypes[0].CoreCards.SequenceEqual(["LIMIT", "FLEX"]), "generator: unknown core card dropped");
+Check(fake.LastUser.Contains("Exhaust = 소멸") && fake.LastUser.Contains("FLEX | FLEX | FLEX_KO") && fake.LastUser.Contains("never translate a name yourself"),
+    "generator: prompt carries the game's Korean names and official terms");
 Check(hero.Cards.Single(c => c.Id == "FLEX").Upgrade == 90 && hero.Cards.Single(c => c.Id == "STRIKE").Upgrade == 50,
     "generator: upgrade value read, neutral when missing");
 var heroRelics = await generator.GenerateRelicsAsync("hero", hero.Archetypes, testCatalog.RelicsFor("hero"), "", "v1", CancellationToken.None);
@@ -224,10 +243,12 @@ sealed class FakeLlm : ILlm
 {
     public string Json = "";
     public int Calls;
+    public string LastUser = "";
 
     public Task<string> AskAsync(string system, string user, string? jsonSchema, bool webSearch, CancellationToken ct)
     {
         Calls++;
+        LastUser = user;
         if (jsonSchema is null) return Task.FromResult("notes");
         if (user.Contains("Relics this character can obtain"))
             return Task.FromResult("""

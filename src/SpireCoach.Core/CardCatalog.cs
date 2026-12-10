@@ -20,6 +20,11 @@ public sealed record CardInfo(string Id, string Pool, string NameKo, string Name
 /// <param name="Text">수치를 채운 영문 설명.</param>
 public sealed record RelicInfo(string Id, string Pool, string NameKo, string NameEn, string Rarity, string Text);
 
+/// <summary>게임의 공식 용어 하나(카드 키워드 또는 상태 효과).</summary>
+/// <param name="Key">코드에서 쓰는 이름의 대문자형(예: EXHAUST, VULNERABLE). 상태 효과는 끝의 _POWER를 뗀다.</param>
+/// <param name="NameKo">게임 한국어판의 표기.</param>
+public sealed record GameTerm(string Key, string NameEn, string NameKo);
+
 /// <summary>설치된 게임 파일에서 만든 카드 목록.</summary>
 /// <param name="CharacterPools">캐릭터 전용 카드풀 제목들(소문자).</param>
 public sealed record CardCatalog(IReadOnlyList<CardInfo> Cards, IReadOnlyList<string> CharacterPools)
@@ -33,6 +38,9 @@ public sealed record CardCatalog(IReadOnlyList<CardInfo> Cards, IReadOnlyList<st
     /// <summary>게임의 모든 유물.</summary>
     public IReadOnlyList<RelicInfo> Relics { get; init; } = [];
 
+    /// <summary>카드 키워드와 상태 효과의 공식 영문·한글 표기. 한글 용어를 지어내지 않으려고 게임 파일에서 읽는다.</summary>
+    public IReadOnlyList<GameTerm> Terms { get; init; } = [];
+
     /// <summary>캐릭터가 얻을 수 있는 유물: 공용, 이벤트, 그 캐릭터 전용.</summary>
     public IReadOnlyList<RelicInfo> RelicsFor(string characterPool) =>
         Relics.Where(r => r.Pool is "shared" or "event" || r.Pool == characterPool).ToList();
@@ -42,9 +50,21 @@ public sealed record CardCatalog(IReadOnlyList<CardInfo> Cards, IReadOnlyList<st
     {
         const string titleSuffix = ".title";
         var noVars = new Dictionary<string, decimal>();
+        const string powerSuffix = "_POWER";
         Dictionary<string, string> english, korean, characterNames, relicsEnglish, relicsKorean;
+        var terms = new List<GameTerm>();
         using (var pck = new PckArchive(game.PckPath))
         {
+            foreach (var file in new[] { "card_keywords.json", "powers.json" })
+            {
+                var termsKorean = ReadStrings(pck.ReadText("localization/kor/" + file));
+                foreach (var (key, nameEn) in ReadStrings(pck.ReadText("localization/eng/" + file)))
+                {
+                    if (!key.EndsWith(titleSuffix) || !termsKorean.TryGetValue(key, out var nameKo)) continue;
+                    var id = key[..^titleSuffix.Length];
+                    terms.Add(new GameTerm(id.EndsWith(powerSuffix) ? id[..^powerSuffix.Length] : id, Render(nameEn, noVars), Render(nameKo, noVars)));
+                }
+            }
             relicsEnglish = ReadStrings(pck.ReadText("localization/eng/relics.json"));
             relicsKorean = ReadStrings(pck.ReadText("localization/kor/relics.json"));
             english = ReadStrings(pck.ReadText("localization/eng/cards.json"));
@@ -66,12 +86,12 @@ public sealed record CardCatalog(IReadOnlyList<CardInfo> Cards, IReadOnlyList<st
             {
                 var id = Slugify(className);
                 codes.TryGetValue(className, out var code);
-                var nameEn = english.GetValueOrDefault(id + ".title", className);
+                var nameEn = Title(english, id) ?? className;
                 var vars = code?.Vars ?? noVars;
                 var description = english.GetValueOrDefault(id + ".description", "");
                 var text = Render(description, vars);
                 cards.Add(new CardInfo(id, pool,
-                    korean.GetValueOrDefault(id + ".title", nameEn), nameEn,
+                    Title(korean, id) ?? nameEn, nameEn,
                     code?.Type ?? "Unknown", code?.Rarity ?? "Unknown",
                     code is null ? "?" : code.XCost ? "X" : code.Cost < 0 ? "-" : code.Cost.ToString(CultureInfo.InvariantCulture),
                     text, DescribeUpgrade(code?.Upgrade ?? "", text, Render(description, vars, upgraded: true))));
@@ -86,8 +106,8 @@ public sealed record CardCatalog(IReadOnlyList<CardInfo> Cards, IReadOnlyList<st
             {
                 var id = Slugify(className);
                 relicCodes.TryGetValue(className, out var code);
-                var nameEn = relicsEnglish.GetValueOrDefault(id + titleSuffix, className);
-                relics.Add(new RelicInfo(id, pool, relicsKorean.GetValueOrDefault(id + titleSuffix, nameEn), nameEn,
+                var nameEn = Title(relicsEnglish, id) ?? className;
+                relics.Add(new RelicInfo(id, pool, Title(relicsKorean, id) ?? nameEn, nameEn,
                     code?.Rarity ?? "Unknown",
                     Render(relicsEnglish.GetValueOrDefault(id + ".description", ""), code?.Vars ?? noVars)));
             }
@@ -97,12 +117,24 @@ public sealed record CardCatalog(IReadOnlyList<CardInfo> Cards, IReadOnlyList<st
         {
             CharacterNames = characterNames,
             Relics = relics,
+            Terms = terms,
         };
     }
 
-    /// <summary>카드 클래스 이름을 게임과 같은 규칙으로 ID로 바꾼다(PactsEnd → PACTS_END).</summary>
-    public static string Slugify(string className) =>
-        Regex.Replace(className, "([a-z0-9])([A-Z])", "$1_$2").ToUpperInvariant();
+    /// <summary>
+    /// 클래스 이름을 게임과 같은 규칙(게임의 <c>StringHelper.Slugify</c>)으로 ID로 바꾼다.
+    /// 대문자 앞마다 밑줄을 넣는다: PactsEnd → PACTS_END, IAmInvincible → I_AM_INVINCIBLE.
+    /// </summary>
+    public static string Slugify(string className)
+    {
+        var text = Regex.Replace(className.Trim(), @"([A-Za-z0-9]|\G(?!^))([A-Z])", "$1_$2").ToUpperInvariant();
+        return Regex.Replace(Regex.Replace(text, @"\s+", "_"), "[^A-Z0-9_]", "");
+    }
+
+    // 이름 문자열. 강화 단계에 따라 이름이 바뀌는 카드는 "<ID>.title" 없이 "<ID>.title.<단계>"만 있어, 파일에 먼저 나오는(기본) 이름을 쓴다.
+    private static string? Title(Dictionary<string, string> strings, string id) =>
+        strings.TryGetValue(id + ".title", out var title) ? title
+        : strings.FirstOrDefault(p => p.Key.StartsWith(id + ".title.", StringComparison.Ordinal)).Value;
 
     /// <summary>
     /// 게임 설명문 템플릿의 자리표시자를 수치로 채우고 서식 태그를 지운다.

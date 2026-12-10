@@ -30,12 +30,11 @@ public partial class MainWindow : Window
         ["C"] = Frozen("#6FA8DC"), ["D"] = Frozen("#8C8C8C"),
     };
 
-    // 카드 정보의 강화 변화에 나오는 영문 이름 → 화면에 보여 줄 한글. 없는 이름은 영문 그대로 보여 준다.
-    private static readonly Dictionary<string, string> UpgradeTerms = new()
+    // 강화 변화에 나오는 이름 중 게임 용어(키워드·상태 효과)가 아닌 것 → 한글. 게임 한국어판 카드 설명의 표기를 따랐다.
+    // 키워드와 상태 효과는 게임 파일에서 읽은 공식 표기(CardCatalog.Terms)를 쓴다.
+    private static readonly Dictionary<string, string> UpgradeWords = new()
     {
         ["Damage"] = "피해", ["Block"] = "방어도", ["cost"] = "비용", ["Cards"] = "카드", ["Energy"] = "에너지",
-        ["Vulnerable"] = "취약", ["Weak"] = "약화", ["Strength"] = "힘", ["Dexterity"] = "민첩",
-        ["Exhaust"] = "소멸", ["Ethereal"] = "휘발", ["Innate"] = "선천성", ["Retain"] = "보존",
     };
 
     private readonly DispatcherTimer _timer = new() { Interval = PollInterval };
@@ -48,6 +47,7 @@ public partial class MainWindow : Window
     private Advisor? _advisor;
     private GameState? _state;
     private string? _stateKey;  // 마지막으로 그린 상태. 바뀌지 않았으면 다시 그리지 않는다
+    private Dictionary<string, string> _terms = []; // 게임 용어 키(예: EXHAUST) → 공식 한글 표기
     private string? _notice;    // 생성 진행 상황이나 오류. 있으면 안내 문구 대신 보여 준다
     private bool _generating;   // true면 덱 데이터를 생성하는 중이라 버튼을 숨긴다
     private AdvisorMode _mode = AdvisorMode.Flexible; // 추천 방식. 창을 닫으면 유연성 모드로 돌아간다
@@ -76,6 +76,7 @@ public partial class MainWindow : Window
                 StatusText.Text = "Slay the Spire 2가 설치된 위치를 찾지 못했습니다.";
                 return;
             }
+            _terms = _catalog.Terms.GroupBy(t => t.Key).ToDictionary(g => g.Key, g => g.First().NameKo);
             SetMeta(_store.Load(_game.Version));
             _timer.Start();
             Poll();
@@ -153,7 +154,7 @@ public partial class MainWindow : Window
         Render();
         try
         {
-            var service = new MetaService(_store, new MetaGenerator(new ClaudeLlm()));
+            var service = new MetaService(_store, new MetaGenerator(new ClaudeLlm()) { Terms = _catalog.Terms });
             var progress = new Progress<string>(text =>
             {
                 _notice = text;
@@ -254,12 +255,16 @@ public partial class MainWindow : Window
     }
 
     // 강화 변화(예: "Damage+2, cost-1, text becomes ...")를 한글로 바꾼다. 바뀐 문구 전체는 길어서 "효과 변경"으로 줄인다.
-    private static string UpgradeText(string change)
+    // 게임 용어는 게임의 공식 한글 표기로 바꾸고, 표기를 모르는 이름은 지어내지 않고 영문 그대로 둔다.
+    private string UpgradeText(string change)
     {
         int text = change.IndexOf("text becomes", StringComparison.Ordinal);
         if (text >= 0) change = change[..text] + "효과 변경";
         return Regex.Replace(change, "[A-Za-z]+", m =>
-            UpgradeTerms.GetValueOrDefault(m.Value.EndsWith("Power") ? m.Value[..^"Power".Length] : m.Value, m.Value));
+        {
+            var word = m.Value.EndsWith("Power") ? m.Value[..^"Power".Length] : m.Value;
+            return UpgradeWords.GetValueOrDefault(word) ?? _terms.GetValueOrDefault(CardCatalog.Slugify(word), m.Value);
+        });
     }
 
     private static Brush TierBrush(string tier) => GradeBrushes.GetValueOrDefault(tier, GradeBrushes["D"]);

@@ -62,6 +62,9 @@ public sealed class MetaGenerator(ILlm llm)
         }
         """;
 
+    /// <summary>프롬프트에 넣을 게임 공식 용어. 모델이 한글 용어를 지어내지 않게 한다.</summary>
+    public IReadOnlyList<GameTerm> Terms { get; init; } = [];
+
     private static readonly JsonSerializerOptions SnakeCase = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower };
 
     /// <summary>웹에서 현재 메타를 조사해 메모로 돌려준다. 결과는 참고 자료일 뿐이다.</summary>
@@ -143,8 +146,14 @@ public sealed class MetaGenerator(ILlm llm)
             .Select(s => new RelicScore(s.Id, s.Base, s.Fits, s.Note)).ToList();
     }
 
-    private static void AppendNotes(StringBuilder prompt, string researchNotes)
+    private void AppendNotes(StringBuilder prompt, string researchNotes)
     {
+        prompt.AppendLine();
+        prompt.AppendLine("Korean wording rules: whenever a `name`, `summary` or `note` mentions a card or relic, write its Korean name " +
+            "exactly as given in the list above and never translate a name yourself. For keywords and status effects use only the " +
+            "official Korean terms of the game listed below; if a term is not listed, describe the effect in plain Korean instead.");
+        if (Terms.Count > 0)
+            prompt.AppendLine("Official terms (English = Korean): " + string.Join("; ", Terms.Select(t => $"{t.NameEn} = {t.NameKo}")));
         prompt.AppendLine();
         prompt.AppendLine("Community research notes (may be empty, outdated or wrong; the game data above wins on conflict):");
         prompt.AppendLine(string.IsNullOrWhiteSpace(researchNotes) ? "(none)" : researchNotes);
