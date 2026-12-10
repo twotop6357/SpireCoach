@@ -120,16 +120,29 @@ public partial class MainWindow : Window
             ProgressText.Text = "파일을 설치하는 중입니다.";
             Progress.IsIndeterminate = true;
             _copying = true;
+            string saveNote = ""; // 세이브 복사 결과. 완료 화면에 덧붙인다
             try
             {
                 await Task.Run(() => PackageInstaller.Install(package, _game.Root, _dataDir));
+                try
+                {
+                    int profiles = await Task.Run(() => SaveCopier.CopyToModded(SaveCopier.DefaultSaveRoot));
+                    if (profiles > 0) saveNote = $"기존 세이브(프로필 {profiles}개)를 모드용 세이브로 복사했습니다. 원래 세이브는 그대로 있습니다.\n\n";
+                    Trace.TraceInformation($"[MainWindow] Copied saves of {profiles} profile(s) to the modded save folder");
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // 세이브 복사는 부가 기능이라 실패해도 설치는 끝난 것으로 본다. 원래 세이브는 건드리지 않는다.
+                    Trace.TraceError($"[MainWindow] Save copy failed: {ex}");
+                    saveNote = "기존 세이브를 모드용 세이브로 복사하지 못했습니다. 게임에서 진행도가 비어 보이면 README의 세이브 안내를 참고해 주세요.\n\n";
+                }
             }
             finally
             {
                 _copying = false;
             }
 
-            DoneText.Text = $"SpireCoach{(_latest is null ? "" : $" v{_latest.Version}")}를 설치했습니다.\n\n" +
+            DoneText.Text = $"SpireCoach{(_latest is null ? "" : $" v{_latest.Version}")}를 설치했습니다.\n\n" + saveNote +
                 "1. 게임 설정에서 화면 모드를 테두리 없는 창 모드로 바꿉니다.\n" +
                 "2. 게임을 켜고 런을 시작하면 오버레이가 화면 오른쪽 위에 나타납니다.\n\n" +
                 "업데이트가 나오면 이 설치 프로그램을 다시 실행하면 됩니다.";
