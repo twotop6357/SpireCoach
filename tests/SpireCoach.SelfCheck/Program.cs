@@ -117,6 +117,23 @@ Check(GameState.Parse("""{"character":null,"deck":null,"reward":["A"]}""") is { 
     "state: nulls tolerated");
 Check(GameState.TryRead(Path.Combine(Path.GetTempPath(), "spirecoach-no-such-file.json")) is null, "state: missing file -> null");
 
+// 오버레이가 파일을 연 동안 Windows는 임시 파일 교체를 거부하므로 모드는 그때 덮어쓴다.
+// 그 덮어쓰기가 되는지, 덜 쓰인 내용을 읽어도 예외 없이 넘어가는지 확인한다.
+var statePath = Path.Combine(Path.GetTempPath(), $"spirecoach-state-{Guid.NewGuid():N}.json");
+try
+{
+    File.WriteAllText(statePath, """{"character":"OLD","deck":[],"reward":null}""");
+    using (new FileStream(statePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+        File.WriteAllText(statePath, """{"character":"NEW","deck":[],"reward":null}""");
+    Check(GameState.TryRead(statePath)?.Character == "NEW", "state: file can be overwritten while a reader has it open");
+    File.WriteAllText(statePath, """{"character":"NE""");
+    Check(GameState.TryRead(statePath) is null, "state: half-written file -> null");
+}
+finally
+{
+    File.Delete(statePath);
+}
+
 Console.WriteLine(failed == 0 ? "ALL PASSED" : $"{failed} FAILED");
 return failed == 0 ? 0 : 1;
 

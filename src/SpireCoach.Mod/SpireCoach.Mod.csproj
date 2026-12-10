@@ -1,0 +1,27 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- 게임이 .NET 9 런타임으로 돌기 때문에 net9.0으로 맞춘다. -->
+    <TargetFramework>net9.0</TargetFramework>
+    <!-- 게임은 mods\<id>\<id>.dll 을 로드하므로 어셈블리 이름이 모드 ID와 같아야 한다. -->
+    <AssemblyName>SpireCoach</AssemblyName>
+    <RootNamespace>SpireCoach.Mod</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- 게임 설치 폴더. 다른 위치에 설치했으면 dotnet build -p:Sts2Dir="..." 로 넘긴다. -->
+    <Sts2Dir Condition="'$(Sts2Dir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Slay the Spire 2</Sts2Dir>
+    <Sts2Data>$(Sts2Dir)\data_sts2_windows_x86_64</Sts2Data>
+  </PropertyGroup>
+
+  <!-- 게임이 이미 갖고 있는 어셈블리라 참조만 하고 출력에 복사하지 않는다. -->
+  <ItemGroup>
+    <Reference Include="sts2" HintPath="$(Sts2Data)\sts2.dll" Private="false" />
+    <Reference Include="GodotSharp" HintPath="$(Sts2Data)\GodotSharp.dll" Private="false" />
+    <Reference Include="0Harmony" HintPath="$(Sts2Data)\0Harmony.dll" Private="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="SpireCoach.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>
