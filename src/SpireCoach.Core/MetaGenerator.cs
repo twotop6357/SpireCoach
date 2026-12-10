@@ -39,9 +39,9 @@ public sealed class MetaGenerator(ILlm llm)
                 "summary": { "type": "string" },
                 "core_cards": { "type": "array", "items": { "type": "string" } } } } },
             "cards": { "type": "array", "items": {
-              "type": "object", "additionalProperties": false, "required": ["id", "base", "upgrade", "fits", "note"],
+              "type": "object", "additionalProperties": false, "required": ["id", "base", "upgrade", "dupe", "fits", "note"],
               "properties": {
-                "id": { "type": "string" }, "base": { "type": "integer" }, "upgrade": { "type": "integer" },
+                "id": { "type": "string" }, "base": { "type": "integer" }, "upgrade": { "type": "integer" }, "dupe": { "type": "integer" },
                 {{FitsSchema}},
                 "note": { "type": "string" } } } }
           }
@@ -112,7 +112,11 @@ public sealed class MetaGenerator(ILlm llm)
             "the value of picking the card into an average early deck that has no direction yet: 90 and up is take almost " +
             "always, 70 is solid, 50 is situational, 30 is usually skip, 10 is actively harmful. `upgrade` (0-100) is how " +
             "much upgrading this card improves a deck that plays it: 90 is upgrade it first, 50 is an ordinary upgrade, " +
-            "10 barely matters. `fits` lists only the archetypes where the card is a key piece or where its value differs " +
+            "10 barely matters. `dupe` (-30 to 10) is added to the score once for each copy of the same card already in " +
+            "the deck: -25 when a second copy does almost nothing (effects that do not stack, once per combat or once per " +
+            "turn effects), -12 when extra copies are clearly worse (slow setup, win-more, expensive or narrow cards), -6 " +
+            "when slightly worse, 0 when copies are as good as the first, and up to 8 only when copies make each other " +
+            "stronger. `fits` lists only the archetypes where the card is a key piece or where its value differs " +
             "clearly from `base`, each with a 0-100 score for a deck already committed to that archetype. `note` is one " +
             "Korean phrase of at most 30 characters saying why.");
         prompt.AppendLine("Use only card IDs from the list and only archetype ids you defined.");
@@ -126,7 +130,7 @@ public sealed class MetaGenerator(ILlm llm)
             .ToList();
         var scores = Validate($"cards of pool '{pool}'", cards.Select(c => c.Id).ToList(), response.Cards, archetypes);
         return new PoolMeta(pool, archetypes,
-            scores.Select(s => new CardScore(s.Id, s.Base, s.Fits, s.Note, s.Upgrade)).ToList());
+            scores.Select(s => new CardScore(s.Id, s.Base, s.Fits, s.Note, s.Upgrade, s.Dupe)).ToList());
     }
 
     /// <summary>캐릭터가 얻을 수 있는 유물의 점수를 그 캐릭터의 아키타입 기준으로 만든다.</summary>
@@ -220,7 +224,7 @@ public sealed class MetaGenerator(ILlm llm)
                 .GroupBy(f => f.Archetype)
                 .ToDictionary(g => g.Key, g => Math.Clamp(g.First().Score, 0, 100));
             scores[item.Id] = new Scored(item.Id, Math.Clamp(item.Base, 0, 100), fits, item.Note ?? "",
-                Math.Clamp(item.Upgrade ?? NeutralScore, 0, 100));
+                Math.Clamp(item.Upgrade ?? NeutralScore, 0, 100), Math.Clamp(item.Dupe ?? 0, MinDupe, MaxDupe));
         }
 
         var missing = knownIds.Where(id => !scores.ContainsKey(id)).ToList();
@@ -228,18 +232,21 @@ public sealed class MetaGenerator(ILlm llm)
             throw new InvalidDataException($"Model response for {what} is missing {missing.Count} of {knownIds.Count} entries.");
         if (missing.Count > 0)
             Trace.TraceWarning($"[MetaGenerator] {what}: {missing.Count} entries missing from response, using neutral score: {string.Join(",", missing)}");
-        foreach (var id in missing) scores[id] = new Scored(id, NeutralScore, new Dictionary<string, int>(), "", NeutralScore);
+        foreach (var id in missing) scores[id] = new Scored(id, NeutralScore, new Dictionary<string, int>(), "", NeutralScore, 0);
 
         return ids.Distinct().Select(id => scores[id]).ToList();
     }
 
-    // 검증을 마친 점수 항목. 유물은 Upgrade를 쓰지 않는다.
-    private sealed record Scored(string Id, int Base, IReadOnlyDictionary<string, int> Fits, string Note, int Upgrade);
+    private const int MinDupe = -30; // 점. 같은 카드가 겹칠 때 한 장마다 깎는 점수의 한계
+    private const int MaxDupe = 10;  // 점. 같은 카드가 겹칠 때 한 장마다 더하는 점수의 한계
+
+    // 검증을 마친 점수 항목. 유물은 Upgrade와 Dupe를 쓰지 않는다.
+    private sealed record Scored(string Id, int Base, IReadOnlyDictionary<string, int> Fits, string Note, int Upgrade, int Dupe);
 
     // 모델 응답의 JSON 모양(snake_case).
     private sealed record Response(List<ArchetypeDto>? Archetypes, List<ItemDto>? Cards, List<ItemDto>? Relics, List<GuideDto>? Guides);
     private sealed record GuideDto(string Archetype, string? Guide);
     private sealed record ArchetypeDto(string Id, string? Name, string? Tier, string? Summary, List<string>? CoreCards);
-    private sealed record ItemDto(string Id, int Base, List<FitDto>? Fits, string? Note, int? Upgrade);
+    private sealed record ItemDto(string Id, int Base, List<FitDto>? Fits, string? Note, int? Upgrade, int? Dupe);
     private sealed record FitDto(string Archetype, int Score);
 }

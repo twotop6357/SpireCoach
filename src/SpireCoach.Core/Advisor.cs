@@ -41,7 +41,13 @@ public sealed class Advisor(CardCatalog catalog, MetaFile meta)
     private const int OffPlanPenalty = 15;     // 점. 굳은 덱 방향에 언급이 없는 카드에서 깎는 점수(덱이 묽어지는 비용)
     private const int NeutralScore = 50;       // 점. 생성 결과에 없는 카드·유물에 주는 점수
     private const int MaxNextCards = 3;        // 장. 방향 조언에 보여 줄 다음 목표 카드 수
-    private const int CardSkipBelow = 45;      // 점. 가장 좋은 카드가 이 점수 미만이면 넘기기를 추천한다
+    private const int CardSkipBelow = 45;      // 점. 가장 좋은 카드가 이 점수 미만이면 넘기기를 추천한다(덱이 작을 때의 기준)
+    private const int SkipBarFromCards = 4;    // 장. 기본 카드가 아닌 카드가 이보다 많아지면 넘기기 기준을 덱 평균 쪽으로 올리기 시작한다
+    private const int SkipBarFullCards = 14;   // 장. 기본 카드가 아닌 카드가 이만큼이면 넘기기 기준이 덱 평균에 다다른다
+    private const int SkipBarMargin = 5;       // 점. 덱 평균보다 이만큼 낮은 카드까지는 받아도 된다고 본다
+    private const int MaxDupeCopies = 3;       // 장. 중복 점수를 따질 때 세는 같은 카드의 최대 장수
+    private const int ManyCopiesPenalty = 5;   // 점. 겹쳐도 무관한 카드라도 세 번째 장부터 한 장마다 깎는 점수(같은 카드만 쌓이면 대응 폭이 줄어든다)
+    private const int MaxManyCopies = 4;       // 장. 위 감점을 적용하는 최대 장수
     private const int RelicSkipBelow = 30;     // 점. 유물은 덱을 묽게 하지 않으므로 해로운 수준일 때만 넘긴다
     private const double UpgradeFloor = 0.4;   // 비율(0~1). 강화 점수 중 카드 자체 점수와 무관하게 반영하는 몫
     private const string NoData = "데이터 없음";
@@ -87,6 +93,7 @@ public sealed class Advisor(CardCatalog catalog, MetaFile meta)
     /// <summary>
     /// 제시된 카드 중 무엇을 고를지 추천한다. 여러 장을 고를 수 있으면 한 장씩 골라 덱에 넣어 보며 다음 장을 정한다.
     /// 덜 골라도 되는데 남은 카드가 덱에 도움이 안 되면 거기서 멈추고, 한 장도 고르지 않으면 넘기기를 추천한다.
+    /// 덱에 이미 있는 같은 카드는 카드마다 정해 둔 중복 점수만큼 점수를 바꾸고, 넘기기 기준은 덱이 커질수록 덱의 평균 가치에 가까워진다.
     /// </summary>
     /// <param name="min">반드시 골라야 하는 장수. 0이면 넘길 수 있다.</param>
     /// <param name="max">고를 수 있는 최대 장수.</param>
@@ -131,7 +138,9 @@ public sealed class Advisor(CardCatalog catalog, MetaFile meta)
             if (_cards.TryGetValue(id, out var info) && info.Type == CurseType)
                 return new OptionAdvice(id, Name(id), 100, Grade(100), "저주 카드", false);
             if (FindCard(pool, id) is not { } card) return new OptionAdvice(id, Name(id), NeutralScore, Grade(NeutralScore), NoData, false);
-            int score = 100 - Math.Clamp(Value(card.Base, card.Fits, weights, OffPlanPenalty), 0, 100);
+            // 한 장을 빼고 남는 같은 카드 수만큼 카드의 중복 점수를 반영한다(겹쳐서 손해인 카드는 먼저 제거).
+            int dupe = card.Dupe * Math.Clamp(removable.Count(c => c == id) - 1, 0, MaxDupeCopies);
+            int score = 100 - Math.Clamp(Value(card.Base, card.Fits, weights, OffPlanPenalty) + dupe, 0, 100);
             return new OptionAdvice(id, Name(id), score, Grade(score), card.Note, false);
         }).OrderByDescending(a => a.Score).ToList();
 
@@ -166,6 +175,7 @@ public sealed class Advisor(CardCatalog catalog, MetaFile meta)
         var start = run;
         var remaining = offered.ToList();
         var picked = new List<OptionAdvice>();
+        if (isCard) skipBelow = SkipBar(run);
         min = Math.Clamp(min, 0, remaining.Count);
         max = Math.Clamp(max, min, remaining.Count);
         while (picked.Count < max)
@@ -187,8 +197,9 @@ public sealed class Advisor(CardCatalog catalog, MetaFile meta)
         if (isCard)
         {
             if (FindCard(pool, id) is not { } card) return new OptionAdvice(id, Name(id), NeutralScore, Grade(NeutralScore), NoData, false);
-            int score = Value(card.Base, card.Fits, Weights(pool, run), OffPlanPenalty);
-            return new OptionAdvice(id, Name(id), score, Grade(score), card.Note, false);
+            int dupe = DupeDelta(card, run.Deck.Count(c => c == id));
+            int score = Math.Clamp(Value(card.Base, card.Fits, Weights(pool, run), OffPlanPenalty) + dupe, 0, 100);
+            return new OptionAdvice(id, Name(id), score, Grade(score), dupe == 0 ? card.Note : $"{card.Note} · 중복 {dupe:+#;-#}", false);
         }
 
         var name = _relics.TryGetValue(id, out var info) ? info.NameKo : id;
@@ -196,6 +207,25 @@ public sealed class Advisor(CardCatalog catalog, MetaFile meta)
         // 유물은 덱을 묽게 하지 않으므로, 덱 방향에 언급이 없어도 기본 점수 그대로다.
         int relicScore = Value(relic.Base, relic.Fits, Weights(pool, run), offPlanPenalty: 0);
         return new OptionAdvice(id, name, relicScore, Grade(relicScore), relic.Note, false);
+    }
+
+    // 덱에 같은 카드가 owned장 있을 때 점수에 더할 값. 겹칠수록 강해지는 카드(Dupe > 0)가 아니면 세 번째 장부터 조금씩 더 깎는다.
+    private static int DupeDelta(CardScore card, int owned) => card.Dupe * Math.Clamp(owned, 0, MaxDupeCopies)
+        - (card.Dupe > 0 ? 0 : ManyCopiesPenalty * Math.Clamp(owned - 1, 0, MaxManyCopies));
+
+    // 카드 보상을 넘길 기준 점수. 덱이 작을 때는 고정 기준이고, 기본 카드가 아닌 카드가 늘수록 그 카드들의 평균 가치에 가까워진다.
+    // 덱 평균보다 못한 카드는 좋은 카드를 뽑을 확률만 낮추기 때문이다.
+    private int SkipBar(RunContext run)
+    {
+        var pool = Pool(run.Character);
+        var weights = Weights(pool, run);
+        var values = run.Deck
+            .Where(id => !(_cards.TryGetValue(id, out var info) && info.Rarity == "Basic"))
+            .Select(id => FindCard(pool, id)).OfType<CardScore>()
+            .Select(card => Value(card.Base, card.Fits, weights, OffPlanPenalty)).ToList();
+        if (values.Count <= SkipBarFromCards) return CardSkipBelow;
+        double grown = Math.Min(1, (values.Count - SkipBarFromCards) / (double)(SkipBarFullCards - SkipBarFromCards));
+        return (int)Math.Round(CardSkipBelow + grown * Math.Max(0, values.Average() - SkipBarMargin - CardSkipBelow));
     }
 
     // 기본 점수에서 출발해 덱 방향 가중치만큼 그 덱에서의 적합도 쪽으로 옮긴 점수.
