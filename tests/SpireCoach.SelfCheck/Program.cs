@@ -17,6 +17,7 @@ Check(CardCatalog.Render("Draw {Cards} {Cards:plural:card|cards}.", vars) == "Dr
 Check(CardCatalog.Render("Hit {HitCount:choose(2):twice|{HitCount:diff()} times}.", vars) == "Hit twice.", "render: nested choose");
 Check(CardCatalog.Render("Upgrade {IfUpgraded:show:ALL cards|a card}.{InCombat:\n(Deals {Calc:diff()})|}", vars)
       == "Upgrade a card.", "render: upgrade and in-combat branches dropped");
+Check(CardCatalog.Render("Upgrade {IfUpgraded:show:ALL cards|a card}.", vars, upgraded: true) == "Upgrade ALL cards.", "render: upgraded text");
 Check(CardCatalog.Render("Gain {energyPrefix:energyIcons(1)}. Lose {Unknown:diff()} HP.", vars) == "Gain 1 Energy. Lose X HP.",
     "render: energy icons and unknown variable");
 Check(CardCatalog.Slugify("PactsEnd") == "PACTS_END" && CardCatalog.Slugify("StrikeIronclad") == "STRIKE_IRONCLAD", "slugify");
@@ -43,6 +44,20 @@ else
     Check(catalog.Cards.Count(c => c.Pool == "ironclad") == 90, "catalog: ironclad pool has 90 cards");
     Check(catalog.CharacterPools.Contains("ironclad") && !catalog.CharacterPools.Contains("colorless"), "catalog: character pools");
     Check(catalog.Cards.Count(c => c.Cost == "?") * 20 < catalog.Cards.Count, "catalog: under 5% of cards have unread stats");
+    Check(bash?.Upgrade == "Damage+2, Vulnerable+1", $"catalog: Bash upgrade ({bash?.Upgrade})");
+    var noUpgrade = catalog.Cards.Where(c => catalog.CharacterPools.Contains(c.Pool) && c.Upgrade.Length == 0).Select(c => c.Id).ToList();
+    Console.WriteLine($"INFO character cards without readable upgrade: {noUpgrade.Count} ({string.Join(", ", noUpgrade.Take(8))})");
+    Console.WriteLine($"INFO upgrade samples: {string.Join(" | ", catalog.Cards.Where(c => c.Upgrade.Contains("cost") || c.Upgrade.Contains('-')).Take(5).Select(c => $"{c.Id}: {c.Upgrade}"))}");
+    foreach (var pool in catalog.Relics.GroupBy(r => r.Pool))
+        Console.WriteLine($"INFO   relics {pool.Key,-12} {pool.Count(),3}, rarity unread {pool.Count(r => r.Rarity == "Unknown"),2}, unresolved text {pool.Count(r => r.Text.Contains(" X ") || r.Text.Length == 0),2}, no korean name {pool.Count(r => r.NameKo == r.NameEn),2}");
+    var burningBlood = catalog.Relics.FirstOrDefault(r => r.Id == "BURNING_BLOOD");
+    Check(burningBlood is { Pool: "ironclad", Rarity: "Starter", NameEn: "Burning Blood" } && burningBlood.NameKo != burningBlood.NameEn,
+        $"catalog: Burning Blood ({burningBlood?.Rarity}, {burningBlood?.Text})");
+    Check(catalog.Relics.FirstOrDefault(r => r.Id == "AKABEKO") is { Pool: "shared", Rarity: "Uncommon", Text: "At the start of each combat, gain 8 Vigor." },
+        $"catalog: Akabeko text ({catalog.Relics.FirstOrDefault(r => r.Id == "AKABEKO")?.Text})");
+    var forIronclad = catalog.RelicsFor("ironclad");
+    Check(forIronclad.Any(r => r.Pool == "event") && forIronclad.Count(r => r.Pool is not ("shared" or "event")) == 8,
+        $"catalog: relics for a character = shared + event + own ({forIronclad.Count})");
     Check(catalog.CharacterPools.All(p => catalog.CharacterNames.ContainsKey(p.ToUpperInvariant())),
         $"catalog: every character has a Korean name ({string.Join(", ", catalog.CharacterPools.Select(p => catalog.CharacterNames.GetValueOrDefault(p.ToUpperInvariant(), "?")))})");
 }
