@@ -309,6 +309,28 @@ try
         "install: installed version recorded, staging folder removed");
     PackageInstaller.Install(good, gameDir, dataDir);
     Check(PackageInstaller.InstalledVersion(dataDir) == new Version(1, 2, 3), "install: installing over an existing install works");
+
+    // 세이브 복사: 모드용 세이브가 없는 프로필만 복사하고, 이미 있는 것은 덮어쓰지 않는다
+    var account = Path.Combine(installRoot, "saves", "steam", "123");
+    void Save(string relative, string text)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(account, relative))!);
+        File.WriteAllText(Path.Combine(account, relative), text);
+    }
+    string Read(string relative) => File.Exists(Path.Combine(account, relative)) ? File.ReadAllText(Path.Combine(account, relative)) : "";
+    Save("profile.save", "active 2");
+    Save(@"profile1\saves\progress.save", "plain 1");
+    Save(@"profile1\saves\history\run1.run", "run");
+    Save(@"profile2\saves\progress.save", "plain 2");
+    Save(@"modded\profile2\saves\progress.save", "modded 2");
+    Save(@"profile3\saves\prefs.save", "no progress");
+    Check(SaveCopier.CopyToModded(Path.Combine(installRoot, "saves")) == 1 && Read(@"modded\profile1\saves\progress.save") == "plain 1"
+          && Read(@"modded\profile1\saves\history\run1.run") == "run" && Read(@"modded\profile.save") == "active 2",
+        "saves: profile without modded saves is copied with its history and the active profile");
+    Check(Read(@"modded\profile2\saves\progress.save") == "modded 2" && !Directory.Exists(Path.Combine(account, "modded", "profile3")),
+        "saves: existing modded saves are kept, profile without progress is skipped");
+    Check(SaveCopier.CopyToModded(Path.Combine(installRoot, "saves")) == 0 && SaveCopier.CopyToModded(Path.Combine(installRoot, "missing")) == 0,
+        "saves: second run and missing save folder copy nothing");
 }
 finally
 {
