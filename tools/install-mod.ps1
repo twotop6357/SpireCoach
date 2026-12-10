@@ -3,18 +3,8 @@
 # Uninstall: delete the "mods\SpireCoach" folder inside the game folder and "%LOCALAPPDATA%\SpireCoach\app".
 $ErrorActionPreference = 'Stop'
 
-$steam = (Get-ItemProperty 'HKCU:\Software\Valve\Steam').SteamPath
-$libraries = @($steam)
-$vdf = Join-Path $steam 'steamapps\libraryfolders.vdf'
-if (Test-Path $vdf) {
-    $libraries += Select-String -Path $vdf -Pattern '"path"\s+"([^"]+)"' |
-        ForEach-Object { $_.Matches[0].Groups[1].Value -replace '\\\\', '\' }
-}
-$game = $libraries |
-    ForEach-Object { Join-Path $_ 'steamapps\common\Slay the Spire 2' } |
-    Where-Object { Test-Path (Join-Path $_ 'SlayTheSpire2.pck') } |
-    Select-Object -First 1
-if (-not $game) { throw 'Slay the Spire 2 was not found in any Steam library.' }
+. (Join-Path $PSScriptRoot 'find-game.ps1')
+$game = Find-Sts2
 if (Get-Process SlayTheSpire2 -ErrorAction SilentlyContinue) { throw 'Close Slay the Spire 2 first, then run this script again.' }
 if (Get-Process SpireCoach.Overlay -ErrorAction SilentlyContinue) { throw 'Close the SpireCoach overlay first, then run this script again.' }
 

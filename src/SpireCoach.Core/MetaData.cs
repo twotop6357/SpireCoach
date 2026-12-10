@@ -26,7 +26,7 @@ public sealed record PoolMeta(string Pool, IReadOnlyList<Archetype> Archetypes, 
     IReadOnlyList<RelicScore>? Relics = null);
 
 /// <summary>디스크에 캐시하는 생성 결과 전체.</summary>
-/// <param name="GameVersion">생성에 쓴 게임 버전. 다르면 캐시를 버린다.</param>
+/// <param name="GameVersion">생성에 쓴 게임 버전. 설치된 게임과 다르면 오버레이가 알려 준다.</param>
 /// <param name="ResearchNotes">웹 조사 메모. null이면 아직 조사하지 않았다.</param>
 public sealed record MetaFile(string GameVersion, string? ResearchNotes, IReadOnlyList<PoolMeta> Pools);
 
@@ -39,15 +39,17 @@ public sealed class MetaStore(string path)
     public static string DefaultPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SpireCoach", "meta.json");
 
-    /// <summary>캐시를 읽는다. 파일이 없거나, 깨졌거나, 게임 버전이 다르면 빈 결과를 돌려준다.</summary>
+    /// <summary>
+    /// 캐시를 읽는다. 파일이 없거나 깨졌으면 <paramref name="gameVersion"/>의 빈 결과를 돌려준다.
+    /// 게임 버전이 달라도 버리지 않는다. 배포한 데이터를 게임 패치 뒤에도 쓰기 위해서다.
+    /// </summary>
     public MetaFile Load(string gameVersion)
     {
         var empty = new MetaFile(gameVersion, null, []);
         if (!File.Exists(path)) return empty;
         try
         {
-            var meta = JsonSerializer.Deserialize<MetaFile>(File.ReadAllText(path), Options);
-            return meta is not null && meta.GameVersion == gameVersion ? meta : empty;
+            return JsonSerializer.Deserialize<MetaFile>(File.ReadAllText(path), Options) ?? empty;
         }
         catch (JsonException e)
         {

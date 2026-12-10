@@ -3,7 +3,7 @@
   "name": "SpireCoach State Exporter",
   "author": "twotop6357",
   "description": "Exports the current character, deck and card reward to a local file for the SpireCoach overlay. Does not change gameplay.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "has_pck": false,
   "has_dll": true,
   "dependencies": [],

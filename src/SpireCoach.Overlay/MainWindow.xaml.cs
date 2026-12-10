@@ -9,9 +9,11 @@ using SpireCoach.Core;
 
 namespace SpireCoach.Overlay;
 
-/// <summary>오버레이의 한 줄: 등급 배지, 제목, 설명.</summary>
+/// <summary>오버레이의 한 줄: 등급 칩, 제목, 설명, 오른쪽 숫자.</summary>
 /// <param name="Key">이 줄을 눌렀을 때 구분할 값(티어리스트는 아키타입 ID). 누를 수 없는 줄은 빈 문자열.</param>
-public sealed record Row(string Badge, Brush BadgeColor, string Title, string Detail, string Key = "");
+/// <param name="Value">오른쪽에 크게 보여 줄 숫자(점수, 진행도). 없으면 빈 문자열.</param>
+/// <param name="Mark">제목 옆에 붙는 짧은 표시(추천, 목표). 있으면 줄을 강조한다. 없으면 빈 문자열.</param>
+public sealed record Row(string Badge, Brush BadgeColor, string Title, string Detail, string Key = "", string Value = "", string Mark = "");
 
 /// <summary>
 /// 게임 위에 떠 있는 오버레이 창. 모드가 쓰는 상태 파일을 주기적으로 읽어
@@ -26,8 +28,8 @@ public partial class MainWindow : Window
 
     private static readonly Dictionary<string, Brush> GradeBrushes = new()
     {
-        ["S"] = Frozen("#FF7A59"), ["A"] = Frozen("#F2C14E"), ["B"] = Frozen("#7BC67B"),
-        ["C"] = Frozen("#6FA8DC"), ["D"] = Frozen("#8C8C8C"),
+        ["S"] = Frozen("#E0683C"), ["A"] = Frozen("#D4A23A"), ["B"] = Frozen("#4FA76E"),
+        ["C"] = Frozen("#4A86C5"), ["D"] = Frozen("#6B6F7A"),
     };
 
     // 강화 변화에 나오는 이름 중 게임 용어(키워드·상태 효과)가 아닌 것 → 한글. 게임 한국어판 카드 설명의 표기를 따랐다.
@@ -104,9 +106,12 @@ public partial class MainWindow : Window
 
     private void OnClose(object sender, RoutedEventArgs e) => Close();
 
-    private void OnToggleMode(object sender, RoutedEventArgs e)
+    // 모드 탭을 눌렀을 때. 창을 만드는 동안 기본 탭이 선택되며 한 번 불리는데, 그때는 모드가 같아 아무것도 하지 않는다.
+    private void OnModeChecked(object sender, RoutedEventArgs e)
     {
-        _mode = _mode == AdvisorMode.Flexible ? AdvisorMode.Committed : AdvisorMode.Flexible;
+        var mode = sender == CommittedTab ? AdvisorMode.Committed : AdvisorMode.Flexible;
+        if (mode == _mode) return;
+        _mode = mode;
         Render();
     }
 
@@ -196,18 +201,18 @@ public partial class MainWindow : Window
 
         var character = _state?.Character;
         bool hasData = character is not null && _advisor.TierList(character).Count > 0;
-        CharacterText.Text = character is null ? "SpireCoach" : _catalog.CharacterNames.GetValueOrDefault(character, character);
+        CharacterText.Text = character is null ? "런 대기 중" : _catalog.CharacterNames.GetValueOrDefault(character, character);
         GenerateButton.Visibility = !_generating && MissingPools().Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         StatusText.Text = _notice
             ?? (_state is null ? "게임에서 SpireCoach 모드가 켜져 있어야 합니다. 게임을 실행하면 연결됩니다."
                 : character is null ? "런을 시작하면 캐릭터를 감지합니다."
-                : hasData ? ""
-                : "이 캐릭터의 덱 데이터가 아직 없습니다.");
+                : !hasData ? "이 캐릭터의 덱 데이터가 아직 없습니다."
+                : _meta.GameVersion != _game!.Version ? $"덱 데이터는 게임 {_meta.GameVersion} 기준입니다. 그 뒤 바뀐 카드는 점수가 맞지 않을 수 있습니다."
+                : "");
         StatusText.Visibility = StatusText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         var run = new RunContext(character ?? "", _state?.Deck ?? [], _state?.Relics ?? [], _mode, _target);
         var target = hasData ? _advisor.Target(run) : null;
-        ModeButton.Content = _mode == AdvisorMode.Committed ? "모드: 대깨" : "모드: 유연성";
 
         var (heading, rows) = hasData && _state!.Choice is { } choice ? ChoiceRows(run, choice) : ("", []);
         ChoiceHeading.Text = heading;
@@ -217,15 +222,16 @@ public partial class MainWindow : Window
         var directions = hasData ? _advisor.Directions(run) : [];
         DirectionHeading.Text = target is null ? "덱 방향" : "목표 덱";
         DirectionList.ItemsSource = directions
-            .Select(d => new Row(d.Tier, TierBrush(d.Tier), $"{d.Name} · 진행 {d.Progress}%",
-                d.NextCards.Count > 0 ? $"{d.Summary}\n다음 목표: {string.Join(", ", d.NextCards)}" : d.Summary)).ToList();
+            .Select(d => new Row(d.Tier, TierBrush(d.Tier), d.Name,
+                d.NextCards.Count > 0 ? $"{d.Summary}\n다음 목표: {string.Join(", ", d.NextCards)}" : d.Summary, Value: $"{d.Progress}%")).ToList();
         DirectionPanel.Visibility = directions.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         var tiers = hasData ? _advisor.TierList(character!) : [];
         TierHeading.Text = target is null ? "덱 티어리스트" : "덱 티어리스트 · 눌러서 목표 덱 변경";
         TierList.ItemsSource = tiers
-            .Select(a => new Row(a.Tier, TierBrush(a.Tier), a.Id == target?.Id ? $"{a.Name} · 목표" : a.Name,
-                $"{a.Summary}\n핵심: {string.Join(", ", a.CoreCards.Take(CoreCardsShown).Select(_advisor.Name))}", a.Id)).ToList();
+            .Select(a => new Row(a.Tier, TierBrush(a.Tier), a.Name,
+                $"{a.Summary}\n핵심: {string.Join(", ", a.CoreCards.Take(CoreCardsShown).Select(_advisor.Name))}", a.Id,
+                Mark: a.Id == target?.Id ? "목표" : "")).ToList();
         TierPanel.Visibility = tiers.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -255,12 +261,13 @@ public partial class MainWindow : Window
 
         var rows = advice.Options
             .Take(choice.Kind == GameChoice.Upgrade ? UpgradeRowsShown : int.MaxValue)
-            .Select(a => new Row(a.Grade, GradeBrushes[a.Grade], $"{(a.Pick && !choice.InCombat ? "✔ " : "")}{a.Name}  {a.Score}점",
-                choice.Kind == GameChoice.Upgrade ? UpgradeText(a.Note) : a.Note))
+            .Select(a => new Row(a.Grade, GradeBrushes[a.Grade], a.Name,
+                choice.Kind == GameChoice.Upgrade ? UpgradeText(a.Note) : a.Note,
+                Value: a.Score.ToString(), Mark: a.Pick && !choice.InCombat ? "추천" : ""))
             .ToList();
         // 전투 중 선택은 덱에 남지 않는 경우가 많아, 덱 기준 점수로 넘기라고 하지 않는다.
         if (advice.Skip && !choice.InCombat)
-            rows.Insert(0, new Row("–", GradeBrushes["D"], "✔ 넘기기 추천", "지금 덱에 도움이 되는 선택지가 없습니다."));
+            rows.Insert(0, new Row("–", GradeBrushes["D"], "넘기기", "지금 덱에 도움이 되는 선택지가 없습니다.", Mark: "추천"));
         return (heading, rows);
     }
 

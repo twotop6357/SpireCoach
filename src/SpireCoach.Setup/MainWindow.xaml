@@ -1,0 +1,73 @@
+<Window x:Class="SpireCoach.Setup.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="SpireCoach 설치" Width="580" Height="410" ResizeMode="NoResize" WindowStartupLocation="CenterScreen"
+        FontFamily="Malgun Gothic" FontSize="13" Loaded="OnLoaded" Closing="OnClosing" Closed="OnClosed">
+    <Window.Resources>
+        <Style x:Key="Label" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="#555555" />
+            <Setter Property="Margin" Value="0,0,16,10" />
+        </Style>
+        <Style x:Key="Value" TargetType="TextBlock">
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Margin" Value="0,0,0,10" />
+        </Style>
+    </Window.Resources>
+
+    <DockPanel>
+        <!-- 머리말: 지금 단계의 제목과 설명 -->
+        <Border DockPanel.Dock="Top" Background="White" BorderBrush="#D0D0D0" BorderThickness="0,0,0,1" Padding="20,14">
+            <StackPanel>
+                <TextBlock x:Name="TitleText" FontSize="16" FontWeight="Bold" Text="SpireCoach 설치" />
+                <TextBlock x:Name="SubtitleText" Foreground="#555555" Margin="0,4,0,0"
+                           Text="Slay the Spire 2 도우미 오버레이와 게임 모드를 설치합니다." />
+            </StackPanel>
+        </Border>
+
+        <!-- 아래 버튼 줄 -->
+        <Border DockPanel.Dock="Bottom" Background="#F0F0F0" BorderBrush="#D0D0D0" BorderThickness="0,1,0,0" Padding="14,10">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="InstallButton" Content="설치" MinWidth="88" Padding="10,4" IsEnabled="False" IsDefault="True" Click="OnInstall" />
+                <Button x:Name="CloseButton" Content="닫기" MinWidth="88" Padding="10,4" Margin="8,0,0,0" Click="OnCloseClick" />
+            </StackPanel>
+        </Border>
+
+        <Grid Margin="20,18">
+            <!-- 1단계: 감지한 게임과 버전 -->
+            <StackPanel x:Name="DetectPanel">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition />
+                        <RowDefinition />
+                        <RowDefinition />
+                        <RowDefinition />
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0" Style="{StaticResource Label}" Text="게임 설치 위치" />
+                    <TextBlock Grid.Row="0" Grid.Column="1" x:Name="GamePathText" Style="{StaticResource Value}" Text="찾는 중입니다." />
+                    <TextBlock Grid.Row="1" Style="{StaticResource Label}" Text="게임 버전" />
+                    <TextBlock Grid.Row="1" Grid.Column="1" x:Name="GameVersionText" Style="{StaticResource Value}" />
+                    <TextBlock Grid.Row="2" Style="{StaticResource Label}" Text="설치된 SpireCoach" />
+                    <TextBlock Grid.Row="2" Grid.Column="1" x:Name="InstalledText" Style="{StaticResource Value}" />
+                    <TextBlock Grid.Row="3" Style="{StaticResource Label}" Text="최신 버전" />
+                    <TextBlock Grid.Row="3" Grid.Column="1" x:Name="LatestText" Style="{StaticResource Value}" Text="확인하는 중입니다." />
+                </Grid>
+                <TextBlock x:Name="MessageText" Foreground="#B3261E" TextWrapping="Wrap" Margin="0,8,0,0" />
+            </StackPanel>
+
+            <!-- 2단계: 내려받기와 설치 진행 -->
+            <StackPanel x:Name="ProgressPanel" Visibility="Collapsed" VerticalAlignment="Center">
+                <TextBlock x:Name="ProgressText" Margin="0,0,0,8" />
+                <ProgressBar x:Name="Progress" Height="18" Minimum="0" Maximum="100" />
+            </StackPanel>
+
+            <!-- 3단계: 완료 -->
+            <StackPanel x:Name="DonePanel" Visibility="Collapsed">
+                <TextBlock x:Name="DoneText" TextWrapping="Wrap" LineHeight="22" />
+            </StackPanel>
+        </Grid>
+    </DockPanel>
+</Window>
