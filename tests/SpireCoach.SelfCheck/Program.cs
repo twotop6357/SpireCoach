@@ -185,8 +185,31 @@ try
     Check(partial.Options.Count(a => a.Pick) == 1 && partial.Options.Count == 3, "advisor: stops picking when the rest would hurt the deck");
     Check(advisor.Cards(Run([]), ["STRIKE", "POKE"], 2, 2).Options.All(a => a.Pick), "advisor: n of n -> everything picked");
     var synergy = advisor.Cards(Run(["FLEX", "FLEX"]), ["FLEX", "FLEX", "LIMIT", "WALL"], 0, 3);
-    Check(synergy.Options.Where(a => a.Pick).Select(a => a.Id).SequenceEqual(["FLEX", "FLEX", "LIMIT"]) && synergy.Options[2].Score == 100,
-        "advisor: later picks are rescored with earlier picks in the deck");
+    Check(synergy.Options.Where(a => a.Pick).Select(a => a.Id).SequenceEqual(["LIMIT", "FLEX", "FLEX"]) && synergy.Options[2].Score == 90,
+        $"advisor: later picks are rescored with earlier picks in the deck ({string.Join(", ", synergy.Options.Select(o => $"{o.Id} {o.Score} {o.Pick}"))})");
+
+    // 중복: 덱에 이미 있는 같은 카드 한 장마다 카드의 중복 점수를 더한다
+    var dupeAdvisor = new Advisor(testCatalog, built with { Pools = built.Pools.Select(p => p with { Cards = p.Cards
+        .Select(c => c with { Dupe = c.Id == "WALL" ? -25 : c.Id == "POKE" ? 8 : 0 }).ToList() }).ToList() });
+    int Plain(string[] deck, string id) => advisor.Cards(Run(deck), [id], 1, 1).Options[0].Score;
+    OptionAdvice Duped(string[] deck, string id) => dupeAdvisor.Cards(Run(deck), [id], 1, 1).Options[0];
+    Check(Duped(["WALL"], "WALL").Score == Plain(["WALL"], "WALL") - 25 && Duped(["WALL"], "WALL").Note.EndsWith("중복 -25")
+          && Duped(["STRIKE"], "WALL").Score == Plain(["STRIKE"], "WALL"),
+        "advisor: copy already in the deck lowers a card that does not stack, first copy is unchanged");
+    Check(Duped(["POKE"], "POKE").Score == Plain(["POKE"], "POKE") + 8 && Duped(["POKE"], "POKE").Note.EndsWith("중복 +8"),
+        "advisor: copies raise a card that scales with copies");
+    Check(advisor.Cards(Run(["WALL", "WALL"], mode: AdvisorMode.Committed, target: "block"), ["WALL"], 1, 1).Options[0] is { Score: 90, Note: var many } && many.EndsWith("중복 -5"),
+        "advisor: third copy of an ordinary card is scored slightly lower");
+    Check(dupeAdvisor.Cards(Run(["STRIKE"]), ["WALL", "WALL"], 0, 2).Options[1].Score == advisor.Cards(Run(["STRIKE"]), ["WALL", "WALL"], 0, 2).Options[1].Score - 25,
+        "advisor: second copy in the same reward is scored as a duplicate");
+    Check(dupeAdvisor.Removals(Run(["WALL", "WALL"]), ["WALL", "WALL"], 1).Options[0].Score == advisor.Removals(Run(["WALL", "WALL"]), ["WALL", "WALL"], 1).Options[0].Score + 25,
+        "advisor: duplicate that does not stack is removed sooner");
+
+    // 넘기기 기준: 덱이 커지면 덱 평균 가치에 가까워진다
+    var bigDeck = Enumerable.Repeat("FLEX", 14).ToArray();
+    int offPlan = Plain(bigDeck, "WALL");
+    Check(offPlan >= 45 && advisor.Cards(Run(bigDeck), ["WALL"], 0, 1).Skip && !advisor.Cards(Run(bigDeck), ["LIMIT"], 0, 1).Skip,
+        "advisor: grown deck skips a card below its average even above the fixed threshold, still takes a better one");
 
     // 대깨 모드: 정한 덱 하나에 맞춘다
     var blockRun = Run(["STRIKE"], mode: AdvisorMode.Committed, target: "block");

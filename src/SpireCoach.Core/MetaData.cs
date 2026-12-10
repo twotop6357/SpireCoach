@@ -14,7 +14,8 @@ public sealed record Archetype(string Id, string Name, string Tier, string Summa
 /// <param name="Base">방향이 없는 초반 덱 기준 픽 가치(0~100).</param>
 /// <param name="Fits">아키타입 ID → 그 덱으로 굳었을 때의 가치(0~100). 기본 점수와 다른 것만 들어 있다.</param>
 /// <param name="Upgrade">이 카드를 쓰는 덱에서 강화했을 때 좋아지는 정도(0~100).</param>
-public sealed record CardScore(string Id, int Base, IReadOnlyDictionary<string, int> Fits, string Note, int Upgrade = 50);
+/// <param name="Dupe">덱에 이미 있는 같은 카드 한 장마다 더하는 점수(-30~10). 음수면 겹칠수록 손해, 양수면 겹칠수록 이득, 0이면 무관.</param>
+public sealed record CardScore(string Id, int Base, IReadOnlyDictionary<string, int> Fits, string Note, int Upgrade = 50, int Dupe = 0);
 
 /// <summary>유물 하나의 추천 점수.</summary>
 /// <param name="Base">평균적인 덱 기준 획득 가치(0~100).</param>
