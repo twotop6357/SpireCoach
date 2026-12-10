@@ -22,7 +22,8 @@ public sealed record Row(string Badge, Brush BadgeColor, string Title, string De
 public partial class MainWindow : Window
 {
     private const int CoreCardsShown = 4;     // 장. 티어리스트 한 줄에 보여 줄 핵심 카드 수
-    private const int UpgradeRowsShown = 5;   // 줄. 강화 추천에 보여 줄 카드 수
+    private const int UpgradeRowsShown = 5;   // 줄. 강화·제거 추천에 보여 줄 카드 수
+    private const int ShopRowsShown = 6;      // 줄. 상점에서 보여 줄 상품 수(점수 높은 순)
     private const double ScreenMargin = 20;   // 픽셀. 처음 띄울 때 화면 오른쪽 위 모서리와의 간격
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(500);
 
@@ -255,14 +256,31 @@ public partial class MainWindow : Window
                 advice = _advisor!.Upgrades(run, choice.Options, choice.Max);
                 heading = "강화 추천" + count;
                 break;
+            case GameChoice.Remove:
+                advice = _advisor!.Removals(run, choice.Options, choice.Max);
+                heading = "제거 추천 · 점수가 높을수록 먼저 제거" + count;
+                break;
+            case GameChoice.Shop:
+                advice = _advisor!.Shop(run, choice.Options);
+                heading = "상점 · 가격과 골드는 반영하지 않음";
+                break;
             default:
                 return ("", []);
         }
 
+        int shown = choice.Kind switch
+        {
+            GameChoice.Upgrade or GameChoice.Remove => UpgradeRowsShown,
+            GameChoice.Shop => ShopRowsShown,
+            _ => int.MaxValue,
+        };
+        // 덱에 넣을 카드를 고르는 화면에서는 같은 카드를 이미 몇 장 갖고 있는지 함께 보여 준다.
+        bool showOwned = choice.Kind is GameChoice.Cards or GameChoice.Shop;
         var rows = advice.Options
-            .Take(choice.Kind == GameChoice.Upgrade ? UpgradeRowsShown : int.MaxValue)
+            .Take(shown)
             .Select(a => new Row(a.Grade, GradeBrushes[a.Grade], a.Name,
-                choice.Kind == GameChoice.Upgrade ? UpgradeText(a.Note) : a.Note,
+                (choice.Kind == GameChoice.Upgrade ? UpgradeText(a.Note) : a.Note)
+                    + (showOwned && run.Deck.Count(id => id == a.Id) is > 0 and var owned ? $" · 덱에 {owned}장" : ""),
                 Value: a.Score.ToString(), Mark: a.Pick && !choice.InCombat ? "추천" : ""))
             .ToList();
         // 전투 중 선택은 덱에 남지 않는 경우가 많아, 덱 기준 점수로 넘기라고 하지 않는다.

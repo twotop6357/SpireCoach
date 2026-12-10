@@ -3,8 +3,8 @@ using System.Text.Json;
 namespace SpireCoach.Core;
 
 /// <summary>게임에 지금 떠 있는 선택 화면 하나.</summary>
-/// <param name="Kind"><see cref="Cards"/>, <see cref="Relics"/>, <see cref="Upgrade"/> 중 하나.</param>
-/// <param name="Options">선택지의 카드 또는 유물 ID. 같은 것이 여러 번 들어 있을 수 있다.</param>
+/// <param name="Kind"><see cref="Cards"/>, <see cref="Relics"/>, <see cref="Upgrade"/>, <see cref="Remove"/>, <see cref="Shop"/> 중 하나.</param>
+/// <param name="Options">선택지의 카드 또는 유물 ID. 같은 것이 여러 번 들어 있을 수 있다. 상점에서는 유물 ID 앞에 <see cref="RelicPrefix"/>가 붙는다.</param>
 /// <param name="Min">반드시 골라야 하는 개수. 0이면 넘길 수 있다.</param>
 /// <param name="Max">고를 수 있는 최대 개수.</param>
 /// <param name="InCombat">true면 전투 중에 뜬 선택이라 고른 카드가 덱에 남지 않을 수 있다.</param>
@@ -18,6 +18,15 @@ public sealed record GameChoice(string Kind, IReadOnlyList<string> Options, int 
 
     /// <summary>강화할 카드를 고르는 화면. 선택지는 강화할 수 있는 내 덱 카드다.</summary>
     public const string Upgrade = "upgrade";
+
+    /// <summary>덱에서 제거할 카드를 고르는 화면(상점의 카드 제거, 이벤트, 유물). 선택지는 제거할 수 있는 내 덱 카드다.</summary>
+    public const string Remove = "remove";
+
+    /// <summary>상점이 열려 있다. 선택지는 팔고 있는 카드와 유물이고, 고르는 개수는 의미가 없다.</summary>
+    public const string Shop = "shop";
+
+    /// <summary>상점 선택지에서 유물 ID 앞에 붙는 표시. 카드 ID와 구분한다.</summary>
+    public const string RelicPrefix = "relic:";
 }
 
 /// <summary>게임 안 모드가 파일로 내보내는 현재 상태.</summary>

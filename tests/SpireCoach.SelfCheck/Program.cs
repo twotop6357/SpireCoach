@@ -75,6 +75,7 @@ else
     var forIronclad = catalog.RelicsFor("ironclad");
     Check(forIronclad.Any(r => r.Pool == "event") && forIronclad.Count(r => r.Pool is not ("shared" or "event")) == 8,
         $"catalog: relics for a character = shared + event + own ({forIronclad.Count})");
+    Check(catalog.Cards.Any(c => c.Type == "Curse"), $"catalog: curse cards are read with the Curse type ({catalog.Cards.Count(c => c.Type == "Curse")})");
     Check(catalog.CharacterPools.All(p => catalog.CharacterNames.ContainsKey(p.ToUpperInvariant())),
         $"catalog: every character has a Korean name ({string.Join(", ", catalog.CharacterPools.Select(p => catalog.CharacterNames.GetValueOrDefault(p.ToUpperInvariant(), "?")))})");
 }
@@ -83,7 +84,7 @@ else
 CardInfo Card(string id, string pool, string rarity = "Common") => new(id, pool, id + "_KO", id, "Attack", rarity, "1", "text");
 var testCatalog = new CardCatalog(
     [Card("STRIKE", "hero", "Basic"), Card("FLEX", "hero"), Card("LIMIT", "hero"), Card("WALL", "hero"), Card("POKE", "hero"),
-     Card("SWIFT", "colorless")],
+     Card("SWIFT", "colorless"), new("DOUBT", "curse", "DOUBT_KO", "Doubt", "Curse", "Curse", "1", "text")],
     ["hero"])
 {
     Relics = [new("ANCHOR", "shared", "ANCHOR_KO", "Anchor", "Common", "text"), new("GIRYA", "hero", "GIRYA_KO", "Girya", "Rare", "text"),
@@ -204,6 +205,19 @@ try
     Check(upgrades.Options.Select(a => a.Id).SequenceEqual(["FLEX", "WALL", "STRIKE"]) && upgrades.Options[0] is { Score: 75, Pick: true }
           && !upgrades.Options[1].Pick && !upgrades.Skip,
         $"advisor: upgrade ranks by upgrade value and card value, duplicates merged ({string.Join(", ", upgrades.Options.Select(a => $"{a.Id} {a.Score}"))})");
+
+    // 제거: 지금 덱 방향에서 가치가 낮은 카드부터, 저주가 가장 먼저
+    string[] removable = ["STRIKE", "STRIKE", "STRIKE", "FLEX", "WALL", "DOUBT"];
+    var removals = advisor.Removals(Run(removable, mode: AdvisorMode.Committed, target: "block"), removable, 3);
+    Check(removals.Options is [{ Id: "DOUBT", Score: 100, Pick: true }, { Id: "STRIKE", Score: 95, Pick: true, Name: "STRIKE_KO ×2" },
+              { Id: "FLEX", Score: 55, Pick: false }, { Id: "WALL", Score: 5, Pick: false }] && !removals.Skip,
+        $"advisor: removal ranks curses first, then cards the deck needs least, counting copies ({string.Join(", ", removals.Options.Select(a => $"{a.Name} {a.Score}"))})");
+
+    // 상점: 카드와 유물을 한 목록으로 점수순, 고를 것은 정하지 않는다
+    var shop = advisor.Shop(Run([]), ["FLEX", "relic:GIRYA", "WALL"]);
+    Check(shop.Options.Select(a => a.Id).SequenceEqual(["WALL", "FLEX", "GIRYA"]) && shop.Options[2] is { Name: "GIRYA_KO", Score: 40 }
+          && shop.Options.All(a => !a.Pick) && !shop.Skip,
+        $"advisor: shop scores cards and relics together without picking ({string.Join(", ", shop.Options.Select(a => $"{a.Id} {a.Score}"))})");
 }
 finally
 {
