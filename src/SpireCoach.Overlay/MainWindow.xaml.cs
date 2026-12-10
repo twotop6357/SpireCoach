@@ -39,6 +39,13 @@ public partial class MainWindow : Window
         ["Damage"] = "피해", ["Block"] = "방어도", ["cost"] = "비용", ["Cards"] = "카드", ["Energy"] = "에너지",
     };
 
+    // 강화 변화에 나오는 이름 중 게임 용어(키워드·상태 효과)가 아닌 것 → 한글. 게임 한국어판 카드 설명의 표기를 따랐다.
+    // 키워드와 상태 효과는 게임 파일에서 읽은 공식 표기(CardCatalog.Terms)를 쓴다.
+    private static readonly Dictionary<string, string> UpgradeWords = new()
+    {
+        ["Damage"] = "피해", ["Block"] = "방어도", ["cost"] = "비용", ["Cards"] = "카드", ["Energy"] = "에너지",
+    };
+
     private readonly DispatcherTimer _timer = new() { Interval = PollInterval };
     private readonly CancellationTokenSource _closing = new();
     private readonly MetaStore _store = new(MetaStore.DefaultPath);
