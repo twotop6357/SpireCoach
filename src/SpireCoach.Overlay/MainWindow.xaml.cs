@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Input;
@@ -91,7 +91,7 @@ public partial class MainWindow : Window
         var state = GameState.TryRead(GameState.DefaultPath);
         if (state is null) return; // 파일이 없거나 모드가 쓰는 중이다. 다음 주기에 다시 읽는다
 
-        var key = $"{state.Character}|{string.Join(',', state.Deck)}|{(state.Reward is null ? "-" : string.Join(',', state.Reward))}";
+        var key = $"{state.Character}|{string.Join(',', state.Deck)}|{string.Join(',', state.Relics)}|{(state.Choice is null ? "-" : $"{state.Choice.Kind} {state.Choice.Min} {state.Choice.Max} {state.Choice.InCombat} {string.Join(',', state.Choice.Options)}")}";
         if (key == _stateKey) return;
         _stateKey = key;
         _state = state;
@@ -167,7 +167,7 @@ public partial class MainWindow : Window
         StatusText.Visibility = StatusText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         var run = new RunContext(character ?? "", _state?.Deck ?? [], []);
-        var advice = hasData && _state!.Reward is { Count: > 0 } offered ? _advisor.Cards(run, offered, 0, 1) : null;
+        var advice = hasData && _state!.Choice is { Kind: GameChoice.Cards } offered ? _advisor.Cards(run, offered.Options, offered.Min, offered.Max) : null;
         var rewards = advice?.Options ?? [];
         RewardHeading.Text = advice is { Skip: true } ? "카드 보상 · 모두 낮음, 넘기기 권장" : "카드 보상";
         RewardList.ItemsSource = rewards

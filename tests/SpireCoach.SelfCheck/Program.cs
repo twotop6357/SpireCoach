@@ -191,10 +191,12 @@ finally
     File.Delete(cachePath);
 }
 
-var state = GameState.Parse("""{"character":"IRONCLAD","deck":["BASH","BASH"],"reward":null}""");
-Check(state is { Character: "IRONCLAD", Deck.Count: 2, Reward: null }, "state: parse without reward");
-Check(GameState.Parse("""{"character":null,"deck":null,"reward":["A"]}""") is { Character: null, Deck.Count: 0, Reward.Count: 1 },
-    "state: nulls tolerated");
+var state = GameState.Parse("""{"character":"IRONCLAD","deck":["BASH","BASH"],"relics":["BURNING_BLOOD"],"choice":null}""");
+Check(state is { Character: "IRONCLAD", Deck.Count: 2, Relics.Count: 1, Choice: null }, "state: parse without a choice");
+Check(GameState.Parse("""{"character":"A","deck":[],"relics":[],"choice":{"kind":"cards","options":["X","Y","X"],"min":2,"max":3,"inCombat":true}}""").Choice
+        is { Kind: GameChoice.Cards, Options.Count: 3, Min: 2, Max: 3, InCombat: true }, "state: choice parsed");
+Check(GameState.Parse("""{"character":null,"deck":null,"reward":["A"],"choice":{"kind":"relics","options":[]}}""") is { Character: null, Deck.Count: 0, Relics.Count: 0, Choice: null },
+    "state: nulls, old fields and empty choice tolerated");
 Check(GameState.TryRead(Path.Combine(Path.GetTempPath(), "spirecoach-no-such-file.json")) is null, "state: missing file -> null");
 
 // 오버레이가 파일을 연 동안 Windows는 임시 파일 교체를 거부하므로 모드는 그때 덮어쓴다.
@@ -202,9 +204,9 @@ Check(GameState.TryRead(Path.Combine(Path.GetTempPath(), "spirecoach-no-such-fil
 var statePath = Path.Combine(Path.GetTempPath(), $"spirecoach-state-{Guid.NewGuid():N}.json");
 try
 {
-    File.WriteAllText(statePath, """{"character":"OLD","deck":[],"reward":null}""");
+    File.WriteAllText(statePath, """{"character":"OLD","deck":[]}""");
     using (new FileStream(statePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-        File.WriteAllText(statePath, """{"character":"NEW","deck":[],"reward":null}""");
+        File.WriteAllText(statePath, """{"character":"NEW","deck":[]}""");
     Check(GameState.TryRead(statePath)?.Character == "NEW", "state: file can be overwritten while a reader has it open");
     File.WriteAllText(statePath, """{"character":"NE""");
     Check(GameState.TryRead(statePath) is null, "state: half-written file -> null");
