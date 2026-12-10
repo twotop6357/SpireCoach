@@ -45,7 +45,7 @@ Slay the Spire 2 도우미 오버레이입니다. 게임에서 고른 캐릭터�
 - C# / .NET 10: 오버레이(WPF)와 코어 라이브러리
 - C# / .NET 9: 게임 모드(게임 런타임 버전에 맞춤)
 - Slay the Spire 2 공식 모드 로더와 게임에 들어 있는 Harmony
-- Anthropic C# SDK(`Anthropic` 13.19.0, MIT), 모델 `claude-opus-5-5`, 웹 검색 도구
+- Anthropic C# SDK(`Anthropic` 13.19.0, MIT), 모델 `claude-fable-5-2`, 웹 검색 도구
 - 확인한 게임 버전: v0.114.0
 
 ## 폴더 구조
@@ -85,7 +85,7 @@ docs/images/              # README 이미지
   3. `Directory.Build.props`의 버전을 올리고 `powershell -ExecutionPolicy Bypass -File tools\release.ps1`을 실행합니다. `dist\SpireCoach.zip`과 `dist\SpireCoachSetup.exe`가 만들어집니다. 저장소가 아주 깊은 폴더에 있으면 경로 길이 제한(260자)으로 실패하니 짧은 경로에 둡니다.
   4. `dist\SpireCoachSetup.exe --package dist\SpireCoach.zip`으로 설치를 확인한 뒤, 스크립트가 마지막에 출력한 `gh release create` 명령으로 릴리스를 올립니다. 설치 마법사가 릴리스를 읽으려면 저장소가 공개여야 합니다.
 - 개발용 설치: `powershell -ExecutionPolicy Bypass -File tools\install-mod.ps1`은 소스에서 빌드해 모드와 오버레이를 바로 설치합니다(.NET 10 런타임 필요, 덱 데이터는 넣지 않음).
-- 비용: 덱 데이터 생성은 웹 조사 1회, 카드풀 7개(캐릭터 6, 공용 1), 캐릭터별 유물 6회로 Claude API를 14번 호출합니다. 전체 비용은 5~12달러로 추정합니다(실측 전). 배포판을 받은 사람에게는 비용이 들지 않습니다.
+- 비용: 덱 데이터 생성은 웹 조사 1회, 카드풀 7개(캐릭터 6, 공용 1), 캐릭터별 유물 6회로 Claude API를 14번 호출합니다. 전체 비용은 10~24달러로 추정합니다(실측 전). 배포판을 받은 사람에게는 비용이 들지 않습니다.
 - 직접 실행: 게임 없이 오버레이만 띄우려면 `dotnet run --project src/SpireCoach.Overlay -c Release`를 실행합니다. 이렇게 띄운 오버레이는 런이 없어도 보이고 게임을 꺼도 남습니다. 오버레이는 한 번에 하나만 뜹니다.
 - 조작: 창을 끌어서 옮기고, 오른쪽 위 ✕로 닫습니다. 닫은 오버레이는 게임을 다시 켤 때 다시 뜹니다. 위쪽 탭으로 유연성 모드와 대깨 모드를 바꾸고, 대깨 모드에서는 티어리스트의 덱을 눌러 목표 덱을 정합니다.
 - 데이터 위치: `%LOCALAPPDATA%\SpireCoach\`
