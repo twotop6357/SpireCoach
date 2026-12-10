@@ -45,5 +45,93 @@ else
     Check(catalog.Cards.Count(c => c.Cost == "?") * 20 < catalog.Cards.Count, "catalog: under 5% of cards have unread stats");
 }
 
+// --- 생성 결과 검증, 캐시, 추천 (가짜 모델 사용: 토큰을 쓰지 않는다) ---
+CardInfo Card(string id, string pool, string rarity = "Common") => new(id, pool, id + "_KO", id, "Attack", rarity, "1", "text");
+var testCatalog = new CardCatalog(
+    [Card("STRIKE", "hero", "Basic"), Card("FLEX", "hero"), Card("LIMIT", "hero"), Card("WALL", "hero"), Card("POKE", "hero"),
+     Card("SWIFT", "colorless")],
+    ["hero"]);
+const string heroJson = """
+    {"archetypes":[
+       {"id":"strength","name":"힘","tier":"S","summary":"힘을 쌓는다","core_cards":["LIMIT","FLEX","GHOST"]},
+       {"id":"block","name":"방어","tier":"B","summary":"막는다","core_cards":["WALL"]}],
+     "cards":[
+       {"id":"STRIKE","base":20,"fits":[{"archetype":"strength","score":90}],"note":"기본"},
+       {"id":"FLEX","base":60,"fits":[{"archetype":"strength","score":100}],"note":"힘"},
+       {"id":"LIMIT","base":55,"fits":[{"archetype":"strength","score":250},{"archetype":"nope","score":90}],"note":"힘 두 배"},
+       {"id":"WALL","base":65,"fits":[{"archetype":"block","score":95}],"note":"방어"},
+       {"id":"GHOST","base":99,"fits":[],"note":"없는 카드"}]}
+    """;
+var fake = new FakeLlm { Json = heroJson };
+var generator = new MetaGenerator(fake);
+var heroCards = testCatalog.Cards.Where(c => c.Pool == "hero").ToList();
+var hero = await generator.GenerateAsync("hero", true, heroCards, "", "v1", CancellationToken.None);
+Check(hero.Cards.Count == 5 && hero.Cards.All(c => c.Id != "GHOST"), "generator: unknown card dropped, every pool card present");
+Check(hero.Cards.Single(c => c.Id == "POKE") is { Base: 50, Fits.Count: 0 }, "generator: missing card gets neutral score");
+var limit = hero.Cards.Single(c => c.Id == "LIMIT");
+Check(limit.Fits.Count == 1 && limit.Fits["strength"] == 100, "generator: score clamped, unknown archetype dropped");
+Check(hero.Archetypes[0].CoreCards.SequenceEqual(["LIMIT", "FLEX"]), "generator: unknown core card dropped");
+fake.Json = """{"archetypes":[],"cards":[{"id":"FLEX","base":1,"fits":[],"note":""}]}""";
+bool rejected = false;
+try { await generator.GenerateAsync("hero", true, heroCards, "", "v1", CancellationToken.None); }
+catch (InvalidDataException) { rejected = true; }
+Check(rejected, "generator: response missing most cards is rejected");
+
+var cachePath = Path.Combine(Path.GetTempPath(), $"spirecoach-selfcheck-{Guid.NewGuid():N}.json");
+try
+{
+    var store = new MetaStore(cachePath);
+    fake.Json = heroJson;
+    fake.Calls = 0;
+    var service = new MetaService(store, generator);
+    var built = await service.EnsureAsync(testCatalog, "v1", "hero", null, CancellationToken.None);
+    Check(fake.Calls == 3 && built.Pools.Count == 2 && built.ResearchNotes == "notes", "service: research + hero + colorless generated once");
+    await service.EnsureAsync(testCatalog, "v1", "hero", null, CancellationToken.None);
+    Check(fake.Calls == 3, "service: second call is served from cache without the model");
+    Check(store.Load("v2").Pools.Count == 0, "store: cache from another game version is ignored");
+    File.WriteAllText(cachePath, "{ broken");
+    Check(store.Load("v1").Pools.Count == 0, "store: corrupted cache is treated as empty");
+
+    var advisor = new Advisor(testCatalog, built);
+    Check(advisor.TierList("HERO").Select(a => a.Tier).SequenceEqual(["S", "B"]), "advisor: tier list sorted, character id is case-insensitive");
+    var early = advisor.ScoreRewards("HERO", ["STRIKE", "STRIKE"], ["LIMIT", "WALL"]);
+    Check(early[0] is { Id: "WALL", Score: 65 } && early[1].Score == 55, "advisor: no direction yet -> base scores (starter cards ignored)");
+    var committed = advisor.ScoreRewards("HERO", ["STRIKE", "FLEX", "FLEX", "FLEX", "FLEX"], ["LIMIT", "WALL", "SWIFT"]);
+    Check(committed[0] is { Id: "LIMIT", Score: 100, Grade: "S" }, "advisor: committed deck raises the on-plan card to its fit");
+    Check(committed.Single(a => a.Id == "WALL").Score == 50, "advisor: off-plan card is penalised");
+    Check(committed.Single(a => a.Id == "SWIFT").Name == "SWIFT_KO", "advisor: colorless card is scored and named");
+    var direction = advisor.Directions("HERO", ["FLEX", "FLEX"]);
+    Check(direction.Count == 1 && direction[0] is { Name: "힘", Progress: 50 } && direction[0].NextCards.SequenceEqual(["LIMIT_KO"]),
+        "advisor: direction shows progress and missing core cards");
+    Check(advisor.Directions("HERO", ["STRIKE"]) is [{ Tier: "S", Progress: 0 }], "advisor: no evidence -> best tier deck at 0%");
+    Check(advisor.ScoreRewards("NOBODY", [], ["WHAT"]) is [{ Score: 50, Note: "데이터 없음" }], "advisor: unknown character and card do not throw");
+}
+finally
+{
+    File.Delete(cachePath);
+}
+
+var state = GameState.Parse("""{"character":"IRONCLAD","deck":["BASH","BASH"],"reward":null}""");
+Check(state is { Character: "IRONCLAD", Deck.Count: 2, Reward: null }, "state: parse without reward");
+Check(GameState.Parse("""{"character":null,"deck":null,"reward":["A"]}""") is { Character: null, Deck.Count: 0, Reward.Count: 1 },
+    "state: nulls tolerated");
+Check(GameState.TryRead(Path.Combine(Path.GetTempPath(), "spirecoach-no-such-file.json")) is null, "state: missing file -> null");
+
 Console.WriteLine(failed == 0 ? "ALL PASSED" : $"{failed} FAILED");
 return failed == 0 ? 0 : 1;
+
+/// <summary>정해 둔 답을 돌려주는 가짜 모델. 스키마가 없으면 조사 메모, 있으면 JSON을 돌려준다.</summary>
+sealed class FakeLlm : ILlm
+{
+    public string Json = "";
+    public int Calls;
+
+    public Task<string> AskAsync(string system, string user, string? jsonSchema, bool webSearch, CancellationToken ct)
+    {
+        Calls++;
+        if (jsonSchema is null) return Task.FromResult("notes");
+        return Task.FromResult(user.Contains("Card pool: colorless")
+            ? """{"archetypes":[],"cards":[{"id":"SWIFT","base":70,"fits":[],"note":"범용"}]}"""
+            : Json);
+    }
+}
