@@ -1,4 +1,4 @@
-﻿// 자체 검사: 외부 패키지 없이 핵심 로직을 확인한다. 실패가 하나라도 있으면 종료 코드 1.
+// 자체 검사: 외부 패키지 없이 핵심 로직을 확인한다. 실패가 하나라도 있으면 종료 코드 1.
 // 게임 파일이 필요한 검사는 게임이 설치되어 있을 때만 돌린다(게임은 실행하지 않는다).
 using SpireCoach.Core;
 
@@ -67,14 +67,18 @@ CardInfo Card(string id, string pool, string rarity = "Common") => new(id, pool,
 var testCatalog = new CardCatalog(
     [Card("STRIKE", "hero", "Basic"), Card("FLEX", "hero"), Card("LIMIT", "hero"), Card("WALL", "hero"), Card("POKE", "hero"),
      Card("SWIFT", "colorless")],
-    ["hero"]);
+    ["hero"])
+{
+    Relics = [new("ANCHOR", "shared", "ANCHOR_KO", "Anchor", "Common", "text"), new("GIRYA", "hero", "GIRYA_KO", "Girya", "Rare", "text"),
+              new("OTHER", "villain", "OTHER_KO", "Other", "Rare", "text")],
+};
 const string heroJson = """
     {"archetypes":[
        {"id":"strength","name":"힘","tier":"S","summary":"힘을 쌓는다","core_cards":["LIMIT","FLEX","GHOST"]},
        {"id":"block","name":"방어","tier":"B","summary":"막는다","core_cards":["WALL"]}],
      "cards":[
        {"id":"STRIKE","base":20,"fits":[{"archetype":"strength","score":90}],"note":"기본"},
-       {"id":"FLEX","base":60,"fits":[{"archetype":"strength","score":100}],"note":"힘"},
+       {"id":"FLEX","base":60,"upgrade":90,"fits":[{"archetype":"strength","score":100}],"note":"힘"},
        {"id":"LIMIT","base":55,"fits":[{"archetype":"strength","score":250},{"archetype":"nope","score":90}],"note":"힘 두 배"},
        {"id":"WALL","base":65,"fits":[{"archetype":"block","score":95}],"note":"방어"},
        {"id":"GHOST","base":99,"fits":[],"note":"없는 카드"}]}
@@ -88,6 +92,12 @@ Check(hero.Cards.Single(c => c.Id == "POKE") is { Base: 50, Fits.Count: 0 }, "ge
 var limit = hero.Cards.Single(c => c.Id == "LIMIT");
 Check(limit.Fits.Count == 1 && limit.Fits["strength"] == 100, "generator: score clamped, unknown archetype dropped");
 Check(hero.Archetypes[0].CoreCards.SequenceEqual(["LIMIT", "FLEX"]), "generator: unknown core card dropped");
+Check(hero.Cards.Single(c => c.Id == "FLEX").Upgrade == 90 && hero.Cards.Single(c => c.Id == "STRIKE").Upgrade == 50,
+    "generator: upgrade value read, neutral when missing");
+var heroRelics = await generator.GenerateRelicsAsync("hero", hero.Archetypes, testCatalog.RelicsFor("hero"), "", "v1", CancellationToken.None);
+Check(heroRelics.Select(r => r.Id).SequenceEqual(["ANCHOR", "GIRYA"]), "generator: only this character's relics, unknown relic dropped");
+Check(heroRelics[1] is { Base: 40 } && heroRelics[1].Fits["strength"] == 100 && heroRelics[0].Fits["block"] == 95,
+    "generator: relic fits validated against the character's archetypes");
 fake.Json = """{"archetypes":[],"cards":[{"id":"FLEX","base":1,"fits":[],"note":""}]}""";
 bool rejected = false;
 try { await generator.GenerateAsync("hero", true, heroCards, "", "v1", CancellationToken.None); }
@@ -102,9 +112,15 @@ try
     fake.Calls = 0;
     var service = new MetaService(store, generator);
     var built = await service.EnsureAsync(testCatalog, "v1", "hero", null, CancellationToken.None);
-    Check(fake.Calls == 3 && built.Pools.Count == 2 && built.ResearchNotes == "notes", "service: research + hero + colorless generated once");
+    Check(fake.Calls == 4 && built.Pools.Count == 2 && built.ResearchNotes == "notes" && built.Pools[0].Relics?.Count == 2 && built.Pools[1].Relics is null,
+        "service: research + hero cards + hero relics + colorless generated once");
     await service.EnsureAsync(testCatalog, "v1", "hero", null, CancellationToken.None);
-    Check(fake.Calls == 3, "service: second call is served from cache without the model");
+    Check(fake.Calls == 4, "service: second call is served from cache without the model");
+    store.Save(built with { Pools = built.Pools.Select(p => p with { Relics = null }).ToList() });
+    Check(!MetaService.IsComplete(testCatalog, store.Load("v1"), "hero") && MetaService.IsComplete(testCatalog, store.Load("v1"), "colorless"),
+        "service: character pool without relic scores is incomplete");
+    built = await service.EnsureAsync(testCatalog, "v1", "hero", null, CancellationToken.None);
+    Check(fake.Calls == 5 && built.Pools[0].Relics?.Count == 2, "service: cache from before relic scores is completed with one call");
     Check(store.Load("v2").Pools.Count == 0, "store: cache from another game version is ignored");
     File.WriteAllText(cachePath, "{ broken");
     Check(store.Load("v1").Pools.Count == 0, "store: corrupted cache is treated as empty");
@@ -164,6 +180,13 @@ sealed class FakeLlm : ILlm
     {
         Calls++;
         if (jsonSchema is null) return Task.FromResult("notes");
+        if (user.Contains("Relics this character can obtain"))
+            return Task.FromResult("""
+                {"relics":[
+                  {"id":"ANCHOR","base":70,"fits":[{"archetype":"block","score":95}],"note":"방어"},
+                  {"id":"GIRYA","base":40,"fits":[{"archetype":"strength","score":300}],"note":"힘"},
+                  {"id":"OTHER","base":99,"fits":[],"note":"남의 유물"}]}
+                """);
         return Task.FromResult(user.Contains("Card pool: colorless")
             ? """{"archetypes":[],"cards":[{"id":"SWIFT","base":70,"fits":[],"note":"범용"}]}"""
             : Json);
