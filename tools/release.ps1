@@ -13,7 +13,7 @@ $game = Find-Sts2
 
 $meta = Join-Path $root 'data\meta.json'
 if (-not (Test-Path $meta)) {
-    throw 'data\meta.json is missing. Generate the deck data with the overlay, then copy %LOCALAPPDATA%\SpireCoach\meta.json to data\meta.json and commit it.'
+    throw 'data\meta.json is missing. Generate it with: dotnet run --project tools/SpireCoach.Generate -- --run (calls the Claude API, billed), then commit it.'
 }
 $data = Get-Content $meta -Raw -Encoding UTF8 | ConvertFrom-Json
 Write-Host "Deck data: game $($data.GameVersion), pools: $(($data.Pools | ForEach-Object { $_.Pool }) -join ', ')"

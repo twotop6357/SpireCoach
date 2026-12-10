@@ -59,6 +59,7 @@ src/
 tests/
 └── SpireCoach.SelfCheck/ # 자체 검사 콘솔 프로그램
 tools/
+├── SpireCoach.Generate/  # 게임을 켜지 않고 모든 캐릭터의 덱 데이터를 만드는 콘솔 프로그램
 ├── release.ps1           # 배포 파일(dist\SpireCoach.zip, dist\SpireCoachSetup.exe)을 만듦
 ├── install-mod.ps1       # 개발용: 소스에서 빌드해 모드와 오버레이를 바로 설치
 └── find-game.ps1         # 두 스크립트가 함께 쓰는 게임 폴더 찾기
@@ -79,8 +80,8 @@ docs/images/              # README 이미지
 - 업데이트: `SpireCoachSetup.exe`를 다시 실행합니다. 설치된 버전보다 새 릴리스가 있으면 버튼이 **업데이트**로 바뀝니다. 오버레이가 실행 중에 업데이트를 알려 주지는 않습니다.
 - 인터넷 없이 설치: `SpireCoachSetup.exe --package <SpireCoach.zip 경로>`로 실행하면 내려받지 않고 그 파일을 설치합니다.
 - 배포(저장소 관리자):
-  1. 덱 데이터를 만듭니다. `ant auth login`을 실행하거나 환경 변수 `ANTHROPIC_API_KEY`를 설정하고(키를 파일에 적지 않습니다), 오버레이의 **덱·유물 데이터 생성** 버튼을 누릅니다. 캐릭터 하나에 카드와 유물을 합쳐 2~6분쯤 걸리고, 도중에 실패해도 만든 것까지는 저장되어 다시 누르면 이어서 만듭니다. 게임 패치에 맞춰 새로 만들려면 `%LOCALAPPDATA%\SpireCoach\meta.json`을 지우고 다시 누릅니다.
-  2. `%LOCALAPPDATA%\SpireCoach\meta.json`을 `data\meta.json`으로 복사해 커밋합니다.
+  1. `ant auth login`을 실행하거나 환경 변수 `ANTHROPIC_API_KEY`를 설정합니다(키를 파일에 적지 않습니다).
+  2. `dotnet run --project tools/SpireCoach.Generate`로 무엇이 만들어질지 확인한 뒤, `dotnet run --project tools/SpireCoach.Generate -- --run`으로 모든 캐릭터의 덱 데이터를 `data\meta.json`에 만들어 커밋합니다. 게임을 켤 필요는 없고(설치는 되어 있어야 함), `--run`을 붙였을 때만 Claude API를 호출합니다. 캐릭터 하나에 2~6분쯤 걸리고, 도중에 끊겨도 만든 것까지는 저장되어 다시 실행하면 남은 것만 만듭니다. 게임 패치에 맞춰 새로 만들려면 `data\meta.json`을 지우고 다시 실행합니다. 오버레이의 **덱·유물 데이터 생성** 버튼으로 만든 `%LOCALAPPDATA%\SpireCoach\meta.json`을 복사해도 됩니다.
   3. `Directory.Build.props`의 버전을 올리고 `powershell -ExecutionPolicy Bypass -File tools\release.ps1`을 실행합니다. `dist\SpireCoach.zip`과 `dist\SpireCoachSetup.exe`가 만들어집니다. 저장소가 아주 깊은 폴더에 있으면 경로 길이 제한(260자)으로 실패하니 짧은 경로에 둡니다.
   4. `dist\SpireCoachSetup.exe --package dist\SpireCoach.zip`으로 설치를 확인한 뒤, 스크립트가 마지막에 출력한 `gh release create` 명령으로 릴리스를 올립니다. 설치 마법사가 릴리스를 읽으려면 저장소가 공개여야 합니다.
 - 개발용 설치: `powershell -ExecutionPolicy Bypass -File tools\install-mod.ps1`은 소스에서 빌드해 모드와 오버레이를 바로 설치합니다(.NET 10 런타임 필요, 덱 데이터는 넣지 않음).
