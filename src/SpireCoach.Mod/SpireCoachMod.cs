@@ -4,6 +4,7 @@ using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Entities.CardRewardAlternatives;
 using MegaCrit.Sts2.Core.Entities.Cards;
+using MegaCrit.Sts2.Core.Entities.Merchant;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Events;
 using MegaCrit.Sts2.Core.Localization;
@@ -12,6 +13,7 @@ using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Nodes.Screens;
 using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
+using MegaCrit.Sts2.Core.Nodes.Screens.Shops;
 using MegaCrit.Sts2.Core.Runs;
 
 namespace SpireCoach.Mod;
@@ -26,6 +28,9 @@ public static class SpireCoachMod
     private const string Cards = "cards";
     private const string Relics = "relics";
     private const string Upgrade = "upgrade";
+    private const string Remove = "remove";
+    private const string Shop = "shop";
+    private const string RelicPrefix = "relic:"; // 상점 선택지에서 유물 ID 앞에 붙인다. 오버레이(GameChoice.RelicPrefix)와 같아야 한다
     private const string SkipOptionId = "Skip"; // 게임이 카드 보상의 "넘기기" 선택지에 붙이는 ID
 
     // 변경 알림을 구독 중인 나. 런이 끝나면 구독을 푼다.
@@ -35,6 +40,10 @@ public static class SpireCoachMod
     // 화면이 닫힐 때 자기가 띄운 선택만 지우려고 띄운 쪽을 함께 기억한다(다음 화면이 먼저 뜨고 이전 화면이 늦게 닫히는 경우).
     private static Choice? _choice;
     private static object? _choiceOwner;
+
+    // 열려 있는 내 상점 화면과, 구매 알림을 구독한 상품들. 상점이 닫혀 있으면 null과 빈 목록.
+    private static NMerchantInventory? _shop;
+    private static readonly List<MerchantEntry> _shopEntries = [];
 
     /// <summary>게임이 모드를 로드할 때 한 번 호출한다.</summary>
     public static void Initialize()
@@ -87,13 +96,34 @@ public static class SpireCoachMod
         Export();
     }
 
-    // 선택 화면이 닫혔다. owner가 null이면 누가 띄웠든 지운다.
+    // 선택 화면이 닫혔다. owner가 null이면 누가 띄웠든 지우고 상점도 닫힌 것으로 본다(방을 옮겼거나 런이 끝났다).
     private static void Hide(object? owner)
     {
         if (owner is not null && !ReferenceEquals(owner, _choiceOwner)) return;
+        if (owner is null) LeaveShop();
         _choice = null;
         _choiceOwner = null;
         Export();
+    }
+
+    // 상점 화면을 잊고 상품 구매 알림 구독을 푼다. 반복 호출해도 안전하다.
+    private static void LeaveShop()
+    {
+        foreach (var entry in _shopEntries) entry.PurchaseCompleted -= OnPurchased;
+        _shopEntries.Clear();
+        _shop = null;
+    }
+
+    private static void OnPurchased(PurchaseStatus status, MerchantEntry entry) => Guard(Export);
+
+    // 상점이 열려 있으면 아직 팔고 있는 카드와 유물을 선택지로 만든다. 고르는 개수는 의미가 없어 0~전체로 둔다.
+    private static Choice? ShopChoice()
+    {
+        if (_shop is null || !Godot.GodotObject.IsInstanceValid(_shop) || !_shop.IsOpen || _shop.Inventory is not { } inventory) return null;
+        var options = inventory.CardEntries.Where(entry => entry.IsStocked).Select(entry => entry.CreationResult!.Card.Id.Entry)
+            .Concat(inventory.RelicEntries.Where(entry => entry.IsStocked).Select(entry => RelicPrefix + entry.Model!.Id.Entry))
+            .ToList();
+        return options.Count == 0 ? null : new Choice(Shop, options, 0, options.Count, InCombat: false);
     }
 
     // 현재 상태를 읽어 내보낸다. 런이 없으면 캐릭터가 null이다.
@@ -104,7 +134,7 @@ public static class SpireCoachMod
             me?.Character.Id.Entry,
             me?.Deck.Cards.Select(card => card.Id.Entry) ?? [],
             me?.Relics.Select(relic => relic.Id.Entry) ?? [],
-            me is null ? null : _choice);
+            me is null ? null : _choice ?? ShopChoice()); // 상점에서 제거 화면 같은 선택이 뜨면 그쪽이 먼저다
     }
 
     private static void Guard(Action action)
@@ -165,7 +195,50 @@ public static class SpireCoachMod
             Show(__result, Upgrade, cards.Select(card => card.Id.Entry), prefs.MinSelect, prefs.MaxSelect));
     }
 
-    /// <summary>격자형 카드 선택 화면(보상 그리드, 강화 등)이 닫히면 그 화면이 띄운 선택을 지운다.</summary>
+    /// <summary>
+    /// 덱에서 카드를 고르는 범용 화면 중 "제거할 카드 고르기"만 잡는다(상점의 카드 제거, 이벤트, 유물).
+    /// 같은 화면을 쓰는 복제 등은 안내 문구가 달라 걸러진다. 선택지는 제거할 수 있는 내 덱 카드다.
+    /// </summary>
+    [HarmonyPatch(typeof(NDeckCardSelectScreen), nameof(NDeckCardSelectScreen.Create), typeof(IReadOnlyList<CardModel>), typeof(CardSelectorPrefs))]
+    private static class RemovalShown
+    {
+        private static void Postfix(NDeckCardSelectScreen? __result, IReadOnlyList<CardModel> cards, CardSelectorPrefs prefs) => Guard(() =>
+        {
+            if (prefs.Prompt.LocEntryKey != CardSelectorPrefs.RemoveSelectionPrompt.LocEntryKey) return;
+            Show(__result, Remove, cards.Select(card => card.Id.Entry), prefs.MinSelect, prefs.MaxSelect);
+        });
+    }
+
+    /// <summary>내 상점 화면이 열리면 팔고 있는 카드와 유물을 내보내고, 무엇을 살 때마다 다시 내보낸다.</summary>
+    [HarmonyPatch(typeof(NMerchantInventory), nameof(NMerchantInventory.Open))]
+    private static class ShopOpened
+    {
+        private static void Postfix(NMerchantInventory __instance) => Guard(() =>
+        {
+            if (__instance.Inventory is not { } inventory || !LocalContext.IsMe(inventory.Player)) return;
+            LeaveShop();
+            _shop = __instance;
+            foreach (var entry in inventory.AllEntries)
+            {
+                entry.PurchaseCompleted += OnPurchased;
+                _shopEntries.Add(entry);
+            }
+            Export();
+        });
+    }
+
+    [HarmonyPatch(typeof(NMerchantInventory), nameof(NMerchantInventory.Close))]
+    private static class ShopClosed
+    {
+        private static void Postfix(NMerchantInventory __instance) => Guard(() =>
+        {
+            if (!ReferenceEquals(__instance, _shop)) return;
+            LeaveShop();
+            Export();
+        });
+    }
+
+    /// <summary>격자형 카드 선택 화면(보상 그리드, 강화, 제거 등)이 닫히면 그 화면이 띄운 선택을 지운다.</summary>
     [HarmonyPatch(typeof(NCardGridSelectionScreen), nameof(NCardGridSelectionScreen._ExitTree))]
     private static class GridClosed
     {

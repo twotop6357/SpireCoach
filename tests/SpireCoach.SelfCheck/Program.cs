@@ -75,6 +75,7 @@ else
     var forIronclad = catalog.RelicsFor("ironclad");
     Check(forIronclad.Any(r => r.Pool == "event") && forIronclad.Count(r => r.Pool is not ("shared" or "event")) == 8,
         $"catalog: relics for a character = shared + event + own ({forIronclad.Count})");
+    Check(catalog.Cards.Any(c => c.Type == "Curse"), $"catalog: curse cards are read with the Curse type ({catalog.Cards.Count(c => c.Type == "Curse")})");
     Check(catalog.CharacterPools.All(p => catalog.CharacterNames.ContainsKey(p.ToUpperInvariant())),
         $"catalog: every character has a Korean name ({string.Join(", ", catalog.CharacterPools.Select(p => catalog.CharacterNames.GetValueOrDefault(p.ToUpperInvariant(), "?")))})");
 }
@@ -83,7 +84,7 @@ else
 CardInfo Card(string id, string pool, string rarity = "Common") => new(id, pool, id + "_KO", id, "Attack", rarity, "1", "text");
 var testCatalog = new CardCatalog(
     [Card("STRIKE", "hero", "Basic"), Card("FLEX", "hero"), Card("LIMIT", "hero"), Card("WALL", "hero"), Card("POKE", "hero"),
-     Card("SWIFT", "colorless")],
+     Card("SWIFT", "colorless"), new("DOUBT", "curse", "DOUBT_KO", "Doubt", "Curse", "Curse", "1", "text")],
     ["hero"])
 {
     Relics = [new("ANCHOR", "shared", "ANCHOR_KO", "Anchor", "Common", "text"), new("GIRYA", "hero", "GIRYA_KO", "Girya", "Rare", "text"),
@@ -98,7 +99,8 @@ const string heroJson = """
        {"id":"FLEX","base":60,"upgrade":90,"fits":[{"archetype":"strength","score":100}],"note":"힘"},
        {"id":"LIMIT","base":55,"fits":[{"archetype":"strength","score":250},{"archetype":"nope","score":90}],"note":"힘 두 배"},
        {"id":"WALL","base":65,"fits":[{"archetype":"block","score":95}],"note":"방어"},
-       {"id":"GHOST","base":99,"fits":[],"note":"없는 카드"}]}
+       {"id":"GHOST","base":99,"fits":[],"note":"없는 카드"}],
+     "guides":[{"archetype":"strength","guide":" FLEX_KO로 힘을 쌓는다 "},{"archetype":"nope","guide":"없는 덱"}]}
     """;
 var fake = new FakeLlm { Json = heroJson };
 var generator = new MetaGenerator(fake) { Terms = [new("EXHAUST", "Exhaust", "소멸")] };
@@ -117,6 +119,9 @@ var heroRelics = await generator.GenerateRelicsAsync("hero", hero.Archetypes, te
 Check(heroRelics.Select(r => r.Id).SequenceEqual(["ANCHOR", "GIRYA"]), "generator: only this character's relics, unknown relic dropped");
 Check(heroRelics[1] is { Base: 40 } && heroRelics[1].Fits["strength"] == 100 && heroRelics[0].Fits["block"] == 95,
     "generator: relic fits validated against the character's archetypes");
+var guides = await generator.GenerateGuidesAsync("hero", hero.Archetypes, heroCards, "", "v1", CancellationToken.None);
+Check(guides.Count == 1 && guides["strength"] == "FLEX_KO로 힘을 쌓는다" && fake.LastUser.Contains("strength | 힘 | S") && fake.LastUser.Contains("FLEX | FLEX | FLEX_KO"),
+    "generator: guides kept only for known archetypes, prompt lists archetypes and cards");
 fake.Json = """{"archetypes":[],"cards":[{"id":"FLEX","base":1,"fits":[],"note":""}]}""";
 bool rejected = false;
 try { await generator.GenerateAsync("hero", true, heroCards, "", "v1", CancellationToken.None); }
@@ -131,15 +136,20 @@ try
     fake.Calls = 0;
     var service = new MetaService(store, generator);
     var built = await service.EnsureAsync(testCatalog, "v1", "hero", null, CancellationToken.None);
-    Check(fake.Calls == 4 && built.Pools.Count == 2 && built.ResearchNotes == "notes" && built.Pools[0].Relics?.Count == 2 && built.Pools[1].Relics is null,
-        "service: research + hero cards + hero relics + colorless generated once");
+    Check(fake.Calls == 5 && built.Pools.Count == 2 && built.ResearchNotes == "notes" && built.Pools[0].Relics?.Count == 2 && built.Pools[1].Relics is null
+          && built.Pools[0].Archetypes.Select(a => a.Guide).SequenceEqual(["FLEX_KO로 힘을 쌓는다", ""]),
+        "service: research + hero cards + hero relics + hero guides + colorless generated once");
     await service.EnsureAsync(testCatalog, "v1", "hero", null, CancellationToken.None);
-    Check(fake.Calls == 4, "service: second call is served from cache without the model");
+    Check(fake.Calls == 5, "service: second call is served from cache without the model");
     store.Save(built with { Pools = built.Pools.Select(p => p with { Relics = null }).ToList() });
     Check(!MetaService.IsComplete(testCatalog, store.Load("v1"), "hero") && MetaService.IsComplete(testCatalog, store.Load("v1"), "colorless"),
         "service: character pool without relic scores is incomplete");
     built = await service.EnsureAsync(testCatalog, "v1", "hero", null, CancellationToken.None);
-    Check(fake.Calls == 5 && built.Pools[0].Relics?.Count == 2, "service: cache from before relic scores is completed with one call");
+    Check(fake.Calls == 6 && built.Pools[0].Relics?.Count == 2, "service: cache from before relic scores is completed with one call");
+    store.Save(built with { Pools = built.Pools.Select(p => p with { Archetypes = p.Archetypes.Select(a => a with { Guide = null }).ToList() }).ToList() });
+    Check(!MetaService.IsComplete(testCatalog, store.Load("v1"), "hero"), "service: character pool without play guides is incomplete");
+    built = await service.EnsureAsync(testCatalog, "v1", "hero", null, CancellationToken.None);
+    Check(fake.Calls == 7 && built.Pools[0].Archetypes[0].Guide == "FLEX_KO로 힘을 쌓는다" && new Advisor(testCatalog, built).Directions(new RunContext("HERO", ["FLEX"], [], AdvisorMode.Flexible, null))[0].Guide.Length > 0, "service: cache from before play guides is completed with one call");
     Check(store.Load("v2") is { GameVersion: "v1", Pools.Count: 2 }, "store: data from another game version is kept and reports its version");
     File.WriteAllText(cachePath, "{ broken");
     Check(store.Load("v1").Pools.Count == 0, "store: corrupted cache is treated as empty");
@@ -204,6 +214,19 @@ try
     Check(upgrades.Options.Select(a => a.Id).SequenceEqual(["FLEX", "WALL", "STRIKE"]) && upgrades.Options[0] is { Score: 75, Pick: true }
           && !upgrades.Options[1].Pick && !upgrades.Skip,
         $"advisor: upgrade ranks by upgrade value and card value, duplicates merged ({string.Join(", ", upgrades.Options.Select(a => $"{a.Id} {a.Score}"))})");
+
+    // 제거: 지금 덱 방향에서 가치가 낮은 카드부터, 저주가 가장 먼저
+    string[] removable = ["STRIKE", "STRIKE", "STRIKE", "FLEX", "WALL", "DOUBT"];
+    var removals = advisor.Removals(Run(removable, mode: AdvisorMode.Committed, target: "block"), removable, 3);
+    Check(removals.Options is [{ Id: "DOUBT", Score: 100, Pick: true }, { Id: "STRIKE", Score: 95, Pick: true, Name: "STRIKE_KO ×2" },
+              { Id: "FLEX", Score: 55, Pick: false }, { Id: "WALL", Score: 5, Pick: false }] && !removals.Skip,
+        $"advisor: removal ranks curses first, then cards the deck needs least, counting copies ({string.Join(", ", removals.Options.Select(a => $"{a.Name} {a.Score}"))})");
+
+    // 상점: 카드와 유물을 한 목록으로 점수순, 고를 것은 정하지 않는다
+    var shop = advisor.Shop(Run([]), ["FLEX", "relic:GIRYA", "WALL"]);
+    Check(shop.Options.Select(a => a.Id).SequenceEqual(["WALL", "FLEX", "GIRYA"]) && shop.Options[2] is { Name: "GIRYA_KO", Score: 40 }
+          && shop.Options.All(a => !a.Pick) && !shop.Skip,
+        $"advisor: shop scores cards and relics together without picking ({string.Join(", ", shop.Options.Select(a => $"{a.Id} {a.Score}"))})");
 }
 finally
 {

@@ -11,8 +11,23 @@
           한 줄: 등급 칩 + 제목(+ 표시) + 설명, 오른쪽에 숫자. 선택 추천, 덱 방향, 티어리스트가 함께 쓴다.
           표시(Mark)가 있는 줄은 왼쪽 막대와 옅은 배경으로 강조한다.
         -->
+        <!-- 덱 운영법 같은 긴 설명을 보여 주는 툴팁: 어두운 배경에 줄바꿈 -->
+        <Style TargetType="ToolTip">
+            <Setter Property="Background" Value="#22242B" />
+            <Setter Property="Foreground" Value="#E9EAED" />
+            <Setter Property="BorderBrush" Value="#3A3D47" />
+            <Setter Property="Padding" Value="10,8" />
+            <Setter Property="ContentTemplate">
+                <Setter.Value>
+                    <DataTemplate>
+                        <TextBlock Text="{Binding}" TextWrapping="Wrap" MaxWidth="280" FontSize="12" LineHeight="18" />
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <DataTemplate x:Key="Row">
-            <Border x:Name="Box" Padding="10,6,12,6" BorderThickness="2,0,0,0" BorderBrush="#5FCB8B" Background="#1A5FCB8B">
+            <Border x:Name="Box" Padding="10,6,12,6" BorderThickness="2,0,0,0" BorderBrush="#5FCB8B" Background="#1A5FCB8B"
+                    MouseEnter="OnRowEnter" MouseLeave="OnRowLeave">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="28" />
@@ -135,8 +150,6 @@
             </UniformGrid>
 
             <TextBlock x:Name="StatusText" FontSize="11" Foreground="#8F94A1" TextWrapping="Wrap" Margin="12,8,12,8" />
-            <Button x:Name="GenerateButton" Content="덱·유물 데이터 생성 (Claude API, 최초 1회)" Click="OnGenerate" Style="{StaticResource Flat}"
-                    Visibility="Collapsed" Margin="12,0,12,10" Padding="8,6" Foreground="White" Background="#E0683C" Tag="#EC7D54" />
 
             <Border x:Name="ChoicePanel" Style="{StaticResource Section}" Visibility="Collapsed">
                 <StackPanel>

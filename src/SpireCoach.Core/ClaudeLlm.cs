@@ -17,10 +17,10 @@ public interface ILlm
 /// <summary>Claude API 구현. 인증은 SDK 기본값(<c>ANTHROPIC_API_KEY</c> 또는 <c>ant auth login</c>)을 쓴다.</summary>
 public sealed class ClaudeLlm : ILlm
 {
-    private const string Model = "claude-opus-5-5";
+    private const string Model = "claude-fable-5-2";
     private const int MaxOutputTokens = 64000; // 토큰. 사고 토큰 포함이라 넉넉히 둔다
     private const int MaxWebSearches = 8;      // 요청 한 번에 허용하는 검색 횟수
-    private static readonly TimeSpan RequestTimeout = TimeSpan.FromMinutes(10); // 요청 하나가 이보다 길어지면 취소한다
+    private static readonly TimeSpan RequestTimeout = TimeSpan.FromMinutes(20); // 요청 하나가 이보다 길어지면 취소한다
 
     private readonly AnthropicClient _client = new();
 

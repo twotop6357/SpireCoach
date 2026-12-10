@@ -30,7 +30,8 @@ public sealed record ChoiceAdvice(IReadOnlyList<OptionAdvice> Options, bool Skip
 /// <summary>지금 덱이 향하고 있는 덱 방향 하나.</summary>
 /// <param name="Progress">그 방향으로 굳은 정도(0~100).</param>
 /// <param name="NextCards">아직 없는 핵심 카드 이름. 중요한 순서.</param>
-public sealed record DeckDirection(string Name, string Tier, int Progress, string Summary, IReadOnlyList<string> NextCards);
+/// <param name="Guide">이 덱의 운영법. 없으면 빈 문자열.</param>
+public sealed record DeckDirection(string Name, string Tier, int Progress, string Summary, IReadOnlyList<string> NextCards, string Guide = "");
 
 /// <summary>캐시된 생성 결과만으로 추천을 계산한다. 모델을 부르지 않는다.</summary>
 public sealed class Advisor(CardCatalog catalog, MetaFile meta)
@@ -44,6 +45,7 @@ public sealed class Advisor(CardCatalog catalog, MetaFile meta)
     private const int RelicSkipBelow = 30;     // 점. 유물은 덱을 묽게 하지 않으므로 해로운 수준일 때만 넘긴다
     private const double UpgradeFloor = 0.4;   // 비율(0~1). 강화 점수 중 카드 자체 점수와 무관하게 반영하는 몫
     private const string NoData = "데이터 없음";
+    private const string CurseType = "Curse";  // 게임 카드 데이터에서 저주 카드의 종류 이름
 
     private readonly Dictionary<string, CardInfo> _cards = catalog.Cards
         .GroupBy(c => c.Id).ToDictionary(g => g.Key, g => g.First());
@@ -79,7 +81,7 @@ public sealed class Advisor(CardCatalog catalog, MetaFile meta)
             ? [target]
             : Ranked(pool, commitment).Where((a, index) => commitment[a.Id] > 0 || index == 0).Take(2);
         return shown.Select(a => new DeckDirection(a.Name, a.Tier, (int)Math.Round(commitment[a.Id] * 100), a.Summary,
-            a.CoreCards.Where(id => !run.Deck.Contains(id)).Take(MaxNextCards).Select(Name).ToList())).ToList();
+            a.CoreCards.Where(id => !run.Deck.Contains(id)).Take(MaxNextCards).Select(Name).ToList(), a.Guide ?? "")).ToList();
     }
 
     /// <summary>
@@ -114,6 +116,43 @@ public sealed class Advisor(CardCatalog catalog, MetaFile meta)
         }).OrderByDescending(a => a.Score).ToList();
         return new ChoiceAdvice(ranked.Select((a, index) => a with { Pick = index < max }).ToList(), Skip: false);
     }
+
+    /// <summary>
+    /// 제거할 수 있는 카드 중 무엇을 제거할지 추천한다. 지금 덱 방향에서 가치가 낮은 카드일수록 제거 점수가 높고, 저주는 가장 먼저다.
+    /// 같은 카드는 한 줄로 나오고, 여러 장을 제거하라고 추천하면 이름에 장수가 붙는다. 제거 비용(골드)은 따지지 않는다.
+    /// </summary>
+    /// <param name="max">제거할 수 있는 장수.</param>
+    public ChoiceAdvice Removals(RunContext run, IReadOnlyList<string> removable, int max)
+    {
+        var pool = Pool(run.Character);
+        var weights = Weights(pool, run);
+        var ranked = removable.Distinct().Select(id =>
+        {
+            if (_cards.TryGetValue(id, out var info) && info.Type == CurseType)
+                return new OptionAdvice(id, Name(id), 100, Grade(100), "저주 카드", false);
+            if (FindCard(pool, id) is not { } card) return new OptionAdvice(id, Name(id), NeutralScore, Grade(NeutralScore), NoData, false);
+            int score = 100 - Math.Clamp(Value(card.Base, card.Fits, weights, OffPlanPenalty), 0, 100);
+            return new OptionAdvice(id, Name(id), score, Grade(score), card.Note, false);
+        }).OrderByDescending(a => a.Score).ToList();
+
+        // 제거 점수가 높은 카드부터, 덱에 있는 장수만큼 제거 대상으로 센다(타격 4장 중 2장 제거 등).
+        var picks = ranked.SelectMany(a => Enumerable.Repeat(a.Id, removable.Count(id => id == a.Id))).Take(Math.Max(0, max)).ToList();
+        return new ChoiceAdvice(ranked.Select(a => picks.Count(id => id == a.Id) switch
+        {
+            0 => a,
+            1 => a with { Pick = true },
+            var count => a with { Pick = true, Name = $"{a.Name} ×{count}" },
+        }).ToList(), Skip: false);
+    }
+
+    /// <summary>상점에서 파는 카드와 유물을 지금 런 기준 점수가 높은 순으로 돌려준다. 가격과 가진 골드는 따지지 않아 고를 것을 정해 주지는 않는다.</summary>
+    /// <param name="onSale">카드 ID와, <see cref="GameChoice.RelicPrefix"/>가 붙은 유물 ID.</param>
+    public ChoiceAdvice Shop(RunContext run, IReadOnlyList<string> onSale) =>
+        new(onSale.Distinct()
+            .Select(id => id.StartsWith(GameChoice.RelicPrefix, StringComparison.Ordinal)
+                ? Score(run, id[GameChoice.RelicPrefix.Length..], isCard: false)
+                : Score(run, id, isCard: true))
+            .OrderByDescending(a => a.Score).ToList(), Skip: false);
 
     /// <summary>점수를 등급으로 바꾼다. 85 이상 S, 70 이상 A, 55 이상 B, 40 이상 C, 그 밖은 D.</summary>
     public static string Grade(int score) => score >= 85 ? "S" : score >= 70 ? "A" : score >= 55 ? "B" : score >= 40 ? "C" : "D";

@@ -17,7 +17,7 @@ public sealed class MetaGenerator(ILlm llm)
         "You are an expert Slay the Spire 2 deck-building analyst helping a player choose card rewards, relics and upgrades. " +
         "The card and relic data you are given comes from the player's installed game build and is authoritative: " +
         "the game is in early access and changes often, so trust the data over your memory of older builds. " +
-        "Write every `name`, `summary` and `note` value in Korean.";
+        "Write every `name`, `summary`, `note` and `guide` value in Korean.";
 
     // 점수 항목(카드·유물)에 공통인 fits 속성의 스키마.
     private const string FitsSchema = """
@@ -58,6 +58,17 @@ public sealed class MetaGenerator(ILlm llm)
                 "id": { "type": "string" }, "base": { "type": "integer" },
                 {{FitsSchema}},
                 "note": { "type": "string" } } } }
+          }
+        }
+        """;
+
+    private const string GuideSchema = """
+        {
+          "type": "object", "additionalProperties": false, "required": ["guides"],
+          "properties": {
+            "guides": { "type": "array", "items": {
+              "type": "object", "additionalProperties": false, "required": ["archetype", "guide"],
+              "properties": { "archetype": { "type": "string" }, "guide": { "type": "string" } } } }
           }
         }
         """;
@@ -146,10 +157,41 @@ public sealed class MetaGenerator(ILlm llm)
             .Select(s => new RelicScore(s.Id, s.Base, s.Fits, s.Note)).ToList();
     }
 
+    /// <summary>아키타입마다 그 덱을 어떻게 플레이하는지 짧은 운영법을 만든다. 응답에서 빠진 아키타입은 결과에 없다.</summary>
+    /// <returns>아키타입 ID → 운영법.</returns>
+    public async Task<IReadOnlyDictionary<string, string>> GenerateGuidesAsync(string pool, IReadOnlyList<Archetype> archetypes,
+        IReadOnlyList<CardInfo> cards, string researchNotes, string gameVersion, CancellationToken ct)
+    {
+        var prompt = new StringBuilder();
+        prompt.AppendLine($"Game build: {gameVersion}. Character: {pool}.");
+        prompt.AppendLine();
+        prompt.AppendLine("Deck archetypes already defined for this character (id | name | tier | summary | core cards):");
+        foreach (var a in archetypes)
+            prompt.AppendLine($"{a.Id} | {a.Name} | {a.Tier} | {a.Summary} | {string.Join(", ", a.CoreCards)}");
+        prompt.AppendLine();
+        prompt.AppendLine("Cards of this character, one per line (ID | English name | Korean name | cost | type | rarity | text):");
+        foreach (var c in cards)
+            prompt.AppendLine($"{c.Id} | {c.NameEn} | {c.NameKo} | {c.Cost} | {c.Type} | {c.Rarity} | {c.Text}");
+        AppendNotes(prompt, researchNotes);
+        prompt.AppendLine(
+            "`guides`: one entry for EVERY archetype id above. `guide` is a terse play instruction for that deck, written " +
+            "as one or two short Korean sentences of at most 90 characters in total, in the form \"do X with key card A and B, " +
+            "then finish with C\". Name the 2 to 4 key cards by their Korean names and say what each is used for. Do not " +
+            "explain the deck concept, do not repeat the summary, and do not add advice that names no card.");
+        prompt.AppendLine("Use only the archetype ids listed above.");
+
+        var response = Parse(await llm.AskAsync(SystemPrompt, prompt.ToString(), GuideSchema, webSearch: false, ct));
+        var known = archetypes.Select(a => a.Id).ToHashSet();
+        return (response.Guides ?? [])
+            .Where(g => known.Contains(g.Archetype) && !string.IsNullOrWhiteSpace(g.Guide))
+            .GroupBy(g => g.Archetype)
+            .ToDictionary(g => g.Key, g => g.First().Guide!.Trim());
+    }
+
     private void AppendNotes(StringBuilder prompt, string researchNotes)
     {
         prompt.AppendLine();
-        prompt.AppendLine("Korean wording rules: whenever a `name`, `summary` or `note` mentions a card or relic, write its Korean name " +
+        prompt.AppendLine("Korean wording rules: whenever a `name`, `summary`, `note` or `guide` mentions a card or relic, write its Korean name " +
             "exactly as given in the list above and never translate a name yourself. For keywords and status effects use only the " +
             "official Korean terms of the game listed below; if a term is not listed, describe the effect in plain Korean instead.");
         if (Terms.Count > 0)
@@ -195,7 +237,8 @@ public sealed class MetaGenerator(ILlm llm)
     private sealed record Scored(string Id, int Base, IReadOnlyDictionary<string, int> Fits, string Note, int Upgrade);
 
     // 모델 응답의 JSON 모양(snake_case).
-    private sealed record Response(List<ArchetypeDto>? Archetypes, List<ItemDto>? Cards, List<ItemDto>? Relics);
+    private sealed record Response(List<ArchetypeDto>? Archetypes, List<ItemDto>? Cards, List<ItemDto>? Relics, List<GuideDto>? Guides);
+    private sealed record GuideDto(string Archetype, string? Guide);
     private sealed record ArchetypeDto(string Id, string? Name, string? Tier, string? Summary, List<string>? CoreCards);
     private sealed record ItemDto(string Id, int Base, List<FitDto>? Fits, string? Note, int? Upgrade);
     private sealed record FitDto(string Archetype, int Score);

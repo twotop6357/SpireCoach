@@ -3,8 +3,8 @@ using System.Text.Json;
 namespace SpireCoach.Mod;
 
 /// <summary>지금 떠 있는 선택 화면 하나.</summary>
-/// <param name="Kind">"cards"(덱에 넣을 카드 선택), "relics"(유물 선택), "upgrade"(강화할 카드 선택).</param>
-/// <param name="Options">선택지의 카드 또는 유물 ID.</param>
+/// <param name="Kind">"cards"(덱에 넣을 카드 선택), "relics"(유물 선택), "upgrade"(강화할 카드 선택), "remove"(제거할 카드 선택), "shop"(상점에서 파는 것).</param>
+/// <param name="Options">선택지의 카드 또는 유물 ID. 상점에서는 유물 ID 앞에 "relic:"이 붙는다.</param>
 /// <param name="Min">반드시 골라야 하는 개수. 0이면 넘길 수 있다.</param>
 /// <param name="Max">고를 수 있는 최대 개수.</param>
 /// <param name="InCombat">true면 전투 중에 뜬 선택이라 고른 카드가 덱에 남지 않을 수 있다.</param>

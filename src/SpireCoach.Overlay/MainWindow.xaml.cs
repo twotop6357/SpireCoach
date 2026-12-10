@@ -13,7 +13,7 @@ namespace SpireCoach.Overlay;
 /// <param name="Key">이 줄을 눌렀을 때 구분할 값(티어리스트는 아키타입 ID). 누를 수 없는 줄은 빈 문자열.</param>
 /// <param name="Value">오른쪽에 크게 보여 줄 숫자(점수, 진행도). 없으면 빈 문자열.</param>
 /// <param name="Mark">제목 옆에 붙는 짧은 표시(추천, 목표). 있으면 줄을 강조한다. 없으면 빈 문자열.</param>
-public sealed record Row(string Badge, Brush BadgeColor, string Title, string Detail, string Key = "", string Value = "", string Mark = "");
+public sealed record Row(string Badge, Brush BadgeColor, string Title, string Detail, string Key = "", string Value = "", string Mark = "", string? Tip = null);
 
 /// <summary>
 /// 게임 위에 떠 있는 오버레이 창. 모드가 쓰는 상태 파일을 주기적으로 읽어
@@ -22,7 +22,8 @@ public sealed record Row(string Badge, Brush BadgeColor, string Title, string De
 public partial class MainWindow : Window
 {
     private const int CoreCardsShown = 4;     // 장. 티어리스트 한 줄에 보여 줄 핵심 카드 수
-    private const int UpgradeRowsShown = 5;   // 줄. 강화 추천에 보여 줄 카드 수
+    private const int UpgradeRowsShown = 5;   // 줄. 강화·제거 추천에 보여 줄 카드 수
+    private const int ShopRowsShown = 6;      // 줄. 상점에서 보여 줄 상품 수(점수 높은 순)
     private const double ScreenMargin = 20;   // 픽셀. 처음 띄울 때 화면 오른쪽 위 모서리와의 간격
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(500);
 
@@ -40,7 +41,6 @@ public partial class MainWindow : Window
     };
 
     private readonly DispatcherTimer _timer = new() { Interval = PollInterval };
-    private readonly CancellationTokenSource _closing = new();
     private readonly MetaStore _store = new(MetaStore.DefaultPath);
     private readonly bool _hideWithoutRun; // true면 런 중이 아닐 때 창을 숨긴다(게임이 띄운 경우)
 
@@ -51,8 +51,9 @@ public partial class MainWindow : Window
     private GameState? _state;
     private string? _stateKey;  // 마지막으로 그린 상태. 바뀌지 않았으면 다시 그리지 않는다
     private Dictionary<string, string> _terms = []; // 게임 용어 키(예: EXHAUST) → 공식 한글 표기
-    private string? _notice;    // 생성 진행 상황이나 오류. 있으면 안내 문구 대신 보여 준다
-    private bool _generating;   // true면 덱 데이터를 생성하는 중이라 버튼을 숨긴다
+    // 덱 운영법을 보여 주는 툴팁. 처음 필요할 때 만든다.
+    private System.Windows.Controls.ToolTip? _tip;
+
     private AdvisorMode _mode = AdvisorMode.Flexible; // 추천 방식. 창을 닫으면 유연성 모드로 돌아간다
     private string? _target;    // 대깨 모드에서 사용자가 고른 목표 덱(아키타입 ID). null이면 지금 덱에 가장 가까운 덱
 
@@ -97,9 +98,27 @@ public partial class MainWindow : Window
 
     private void OnClosed(object? sender, EventArgs e)
     {
+        if (_tip is not null) _tip.IsOpen = false;
         _timer.Stop();
-        _closing.Cancel();
-        _closing.Dispose();
+    }
+
+    // 마우스를 올렸을 때 보여 줄 덱 운영법. 없으면 null(툴팁을 띄우지 않는다).
+    private static string? Tip(string? guide) => string.IsNullOrWhiteSpace(guide) ? null : "운영법\n" + guide;
+
+    // 줄에 마우스를 올리면 운영법을 줄 왼쪽에 띄운다. WPF 기본 툴팁은 창이 활성일 때만 뜨는데,
+    // 오버레이는 게임 위에서 늘 비활성 창이라 직접 열고 닫는다.
+    private void OnRowEnter(object sender, MouseEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: Row { Tip: { } text } } row) return;
+        _tip ??= new System.Windows.Controls.ToolTip { Style = (Style)FindResource(typeof(System.Windows.Controls.ToolTip)), Placement = System.Windows.Controls.Primitives.PlacementMode.Left, HorizontalOffset = -6 };
+        _tip.Content = text;
+        _tip.PlacementTarget = row;
+        _tip.IsOpen = true;
+    }
+
+    private void OnRowLeave(object sender, MouseEventArgs e)
+    {
+        if (_tip is not null) _tip.IsOpen = false;
     }
 
     private void OnDrag(object sender, MouseButtonEventArgs e) => DragMove();
@@ -149,52 +168,6 @@ public partial class MainWindow : Window
         Render();
     }
 
-    // 아직 다 생성되지 않은 카드풀(캐릭터는 유물 점수까지). 지금 플레이 중인 캐릭터를 맨 앞에 둔다.
-    private List<string> MissingPools()
-    {
-        var current = _state?.Character?.ToLowerInvariant();
-        return _catalog!.CharacterPools
-            .OrderBy(pool => pool == current ? 0 : 1)
-            .Append(MetaGenerator.ColorlessPool)
-            .Where(pool => !MetaService.IsComplete(_catalog, _meta!, pool))
-            .ToList();
-    }
-
-    // 사용자가 버튼을 눌렀을 때만 Claude API를 호출한다. 실패해도 자동으로 다시 시도하지 않는다.
-    private async void OnGenerate(object sender, RoutedEventArgs e)
-    {
-        if (_generating || _game is null || _catalog is null) return; // 연타 방지
-        _generating = true;
-        _notice = "덱 데이터 생성을 시작합니다.";
-        Render();
-        try
-        {
-            var service = new MetaService(_store, new MetaGenerator(new ClaudeLlm()) { Terms = _catalog.Terms });
-            var progress = new Progress<string>(text =>
-            {
-                _notice = text;
-                Render();
-            });
-            while (MissingPools() is [var pool, ..])
-                SetMeta(await service.EnsureAsync(_catalog, _game.Version, pool, progress, _closing.Token));
-            _notice = null;
-        }
-        catch (OperationCanceledException) when (_closing.IsCancellationRequested)
-        {
-            return; // 창을 닫는 중이다
-        }
-        catch (Exception ex)
-        {
-            Trace.TraceError($"[MainWindow] Meta generation failed: {ex}");
-            _notice = $"생성 실패: {FirstLine(ex.Message)}\nANTHROPIC_API_KEY 또는 ant auth login 설정을 확인한 뒤 다시 눌러 주세요. 만든 데이터까지는 저장되어 있습니다.";
-        }
-        finally
-        {
-            _generating = false;
-        }
-        Render();
-    }
-
     private void Render()
     {
         if (_catalog is null || _meta is null || _advisor is null) return;
@@ -202,11 +175,9 @@ public partial class MainWindow : Window
         var character = _state?.Character;
         bool hasData = character is not null && _advisor.TierList(character).Count > 0;
         CharacterText.Text = character is null ? "런 대기 중" : _catalog.CharacterNames.GetValueOrDefault(character, character);
-        GenerateButton.Visibility = !_generating && MissingPools().Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        StatusText.Text = _notice
-            ?? (_state is null ? "게임에서 SpireCoach 모드가 켜져 있어야 합니다. 게임을 실행하면 연결됩니다."
+        StatusText.Text = (_state is null ? "게임에서 SpireCoach 모드가 켜져 있어야 합니다. 게임을 실행하면 연결됩니다."
                 : character is null ? "런을 시작하면 캐릭터를 감지합니다."
-                : !hasData ? "이 캐릭터의 덱 데이터가 아직 없습니다."
+                : !hasData ? "이 캐릭터의 덱 데이터가 없습니다. 설치 마법사(SpireCoachSetup.exe)로 다시 설치해 주세요."
                 : _meta.GameVersion != _game!.Version ? $"덱 데이터는 게임 {_meta.GameVersion} 기준입니다. 그 뒤 바뀐 카드는 점수가 맞지 않을 수 있습니다."
                 : "");
         StatusText.Visibility = StatusText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -223,7 +194,7 @@ public partial class MainWindow : Window
         DirectionHeading.Text = target is null ? "덱 방향" : "목표 덱";
         DirectionList.ItemsSource = directions
             .Select(d => new Row(d.Tier, TierBrush(d.Tier), d.Name,
-                d.NextCards.Count > 0 ? $"{d.Summary}\n다음 목표: {string.Join(", ", d.NextCards)}" : d.Summary, Value: $"{d.Progress}%")).ToList();
+                d.NextCards.Count > 0 ? $"{d.Summary}\n다음 목표: {string.Join(", ", d.NextCards)}" : d.Summary, Value: $"{d.Progress}%", Tip: Tip(d.Guide))).ToList();
         DirectionPanel.Visibility = directions.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         var tiers = hasData ? _advisor.TierList(character!) : [];
@@ -231,7 +202,7 @@ public partial class MainWindow : Window
         TierList.ItemsSource = tiers
             .Select(a => new Row(a.Tier, TierBrush(a.Tier), a.Name,
                 $"{a.Summary}\n핵심: {string.Join(", ", a.CoreCards.Take(CoreCardsShown).Select(_advisor.Name))}", a.Id,
-                Mark: a.Id == target?.Id ? "목표" : "")).ToList();
+                Mark: a.Id == target?.Id ? "목표" : "", Tip: Tip(a.Guide))).ToList();
         TierPanel.Visibility = tiers.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -255,14 +226,31 @@ public partial class MainWindow : Window
                 advice = _advisor!.Upgrades(run, choice.Options, choice.Max);
                 heading = "강화 추천" + count;
                 break;
+            case GameChoice.Remove:
+                advice = _advisor!.Removals(run, choice.Options, choice.Max);
+                heading = "제거 추천 · 점수가 높을수록 먼저 제거" + count;
+                break;
+            case GameChoice.Shop:
+                advice = _advisor!.Shop(run, choice.Options);
+                heading = "상점 · 가격과 골드는 반영하지 않음";
+                break;
             default:
                 return ("", []);
         }
 
+        int shown = choice.Kind switch
+        {
+            GameChoice.Upgrade or GameChoice.Remove => UpgradeRowsShown,
+            GameChoice.Shop => ShopRowsShown,
+            _ => int.MaxValue,
+        };
+        // 덱에 넣을 카드를 고르는 화면에서는 같은 카드를 이미 몇 장 갖고 있는지 함께 보여 준다.
+        bool showOwned = choice.Kind is GameChoice.Cards or GameChoice.Shop;
         var rows = advice.Options
-            .Take(choice.Kind == GameChoice.Upgrade ? UpgradeRowsShown : int.MaxValue)
+            .Take(shown)
             .Select(a => new Row(a.Grade, GradeBrushes[a.Grade], a.Name,
-                choice.Kind == GameChoice.Upgrade ? UpgradeText(a.Note) : a.Note,
+                (choice.Kind == GameChoice.Upgrade ? UpgradeText(a.Note) : a.Note)
+                    + (showOwned && run.Deck.Count(id => id == a.Id) is > 0 and var owned ? $" · 덱에 {owned}장" : ""),
                 Value: a.Score.ToString(), Mark: a.Pick && !choice.InCombat ? "추천" : ""))
             .ToList();
         // 전투 중 선택은 덱에 남지 않는 경우가 많아, 덱 기준 점수로 넘기라고 하지 않는다.
