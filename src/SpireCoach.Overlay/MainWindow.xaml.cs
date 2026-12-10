@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -9,15 +10,17 @@ using SpireCoach.Core;
 namespace SpireCoach.Overlay;
 
 /// <summary>오버레이의 한 줄: 등급 배지, 제목, 설명.</summary>
-public sealed record Row(string Badge, Brush BadgeColor, string Title, string Detail);
+/// <param name="Key">이 줄을 눌렀을 때 구분할 값(티어리스트는 아키타입 ID). 누를 수 없는 줄은 빈 문자열.</param>
+public sealed record Row(string Badge, Brush BadgeColor, string Title, string Detail, string Key = "");
 
 /// <summary>
 /// 게임 위에 떠 있는 오버레이 창. 모드가 쓰는 상태 파일을 주기적으로 읽어
-/// 캐릭터, 카드 보상 추천, 덱 방향, 덱 티어리스트를 보여 준다.
+/// 캐릭터, 지금 떠 있는 선택(카드·유물·강화)의 추천, 덱 방향, 덱 티어리스트를 보여 준다.
 /// </summary>
 public partial class MainWindow : Window
 {
     private const int CoreCardsShown = 4;     // 장. 티어리스트 한 줄에 보여 줄 핵심 카드 수
+    private const int UpgradeRowsShown = 5;   // 줄. 강화 추천에 보여 줄 카드 수
     private const double ScreenMargin = 20;   // 픽셀. 처음 띄울 때 화면 오른쪽 위 모서리와의 간격
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(500);
 
@@ -25,6 +28,14 @@ public partial class MainWindow : Window
     {
         ["S"] = Frozen("#FF7A59"), ["A"] = Frozen("#F2C14E"), ["B"] = Frozen("#7BC67B"),
         ["C"] = Frozen("#6FA8DC"), ["D"] = Frozen("#8C8C8C"),
+    };
+
+    // 카드 정보의 강화 변화에 나오는 영문 이름 → 화면에 보여 줄 한글. 없는 이름은 영문 그대로 보여 준다.
+    private static readonly Dictionary<string, string> UpgradeTerms = new()
+    {
+        ["Damage"] = "피해", ["Block"] = "방어도", ["cost"] = "비용", ["Cards"] = "카드", ["Energy"] = "에너지",
+        ["Vulnerable"] = "취약", ["Weak"] = "약화", ["Strength"] = "힘", ["Dexterity"] = "민첩",
+        ["Exhaust"] = "소멸", ["Ethereal"] = "휘발", ["Innate"] = "선천성", ["Retain"] = "보존",
     };
 
     private readonly DispatcherTimer _timer = new() { Interval = PollInterval };
@@ -39,6 +50,8 @@ public partial class MainWindow : Window
     private string? _stateKey;  // 마지막으로 그린 상태. 바뀌지 않았으면 다시 그리지 않는다
     private string? _notice;    // 생성 진행 상황이나 오류. 있으면 안내 문구 대신 보여 준다
     private bool _generating;   // true면 덱 데이터를 생성하는 중이라 버튼을 숨긴다
+    private AdvisorMode _mode = AdvisorMode.Flexible; // 추천 방식. 창을 닫으면 유연성 모드로 돌아간다
+    private string? _target;    // 대깨 모드에서 사용자가 고른 목표 덱(아키타입 ID). null이면 지금 덱에 가장 가까운 덱
 
     public MainWindow()
     {
@@ -85,6 +98,20 @@ public partial class MainWindow : Window
 
     private void OnClose(object sender, RoutedEventArgs e) => Close();
 
+    private void OnToggleMode(object sender, RoutedEventArgs e)
+    {
+        _mode = _mode == AdvisorMode.Flexible ? AdvisorMode.Committed : AdvisorMode.Flexible;
+        Render();
+    }
+
+    // 대깨 모드에서 티어리스트의 덱을 누르면 그 덱을 목표로 삼는다.
+    private void OnTierClick(object sender, RoutedEventArgs e)
+    {
+        if (_mode != AdvisorMode.Committed || sender is not FrameworkElement { Tag: string archetype }) return;
+        _target = archetype;
+        Render();
+    }
+
     // 상태 파일을 읽어 바뀌었을 때만 다시 그린다.
     private void Poll()
     {
@@ -93,6 +120,7 @@ public partial class MainWindow : Window
 
         var key = $"{state.Character}|{string.Join(',', state.Deck)}|{string.Join(',', state.Relics)}|{(state.Choice is null ? "-" : $"{state.Choice.Kind} {state.Choice.Min} {state.Choice.Max} {state.Choice.InCombat} {string.Join(',', state.Choice.Options)}")}";
         if (key == _stateKey) return;
+        if (state.Character != _state?.Character) _target = null; // 다른 캐릭터의 덱은 목표가 될 수 없다
         _stateKey = key;
         _state = state;
         Render();
@@ -105,14 +133,14 @@ public partial class MainWindow : Window
         Render();
     }
 
-    // 아직 생성되지 않은 카드풀. 지금 플레이 중인 캐릭터를 맨 앞에 둔다.
+    // 아직 다 생성되지 않은 카드풀(캐릭터는 유물 점수까지). 지금 플레이 중인 캐릭터를 맨 앞에 둔다.
     private List<string> MissingPools()
     {
         var current = _state?.Character?.ToLowerInvariant();
         return _catalog!.CharacterPools
             .OrderBy(pool => pool == current ? 0 : 1)
             .Append(MetaGenerator.ColorlessPool)
-            .Where(pool => _meta!.Pools.All(done => done.Pool != pool))
+            .Where(pool => !MetaService.IsComplete(_catalog, _meta!, pool))
             .ToList();
     }
 
@@ -166,25 +194,72 @@ public partial class MainWindow : Window
                 : "이 캐릭터의 덱 데이터가 아직 없습니다.");
         StatusText.Visibility = StatusText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        var run = new RunContext(character ?? "", _state?.Deck ?? [], []);
-        var advice = hasData && _state!.Choice is { Kind: GameChoice.Cards } offered ? _advisor.Cards(run, offered.Options, offered.Min, offered.Max) : null;
-        var rewards = advice?.Options ?? [];
-        RewardHeading.Text = advice is { Skip: true } ? "카드 보상 · 모두 낮음, 넘기기 권장" : "카드 보상";
-        RewardList.ItemsSource = rewards
-            .Select(r => new Row(r.Grade, GradeBrushes[r.Grade], $"{r.Name}  {r.Score}점", r.Note)).ToList();
-        RewardPanel.Visibility = rewards.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var run = new RunContext(character ?? "", _state?.Deck ?? [], _state?.Relics ?? [], _mode, _target);
+        var target = hasData ? _advisor.Target(run) : null;
+        ModeButton.Content = _mode == AdvisorMode.Committed ? "모드: 대깨" : "모드: 유연성";
+
+        var (heading, rows) = hasData && _state!.Choice is { } choice ? ChoiceRows(run, choice) : ("", []);
+        ChoiceHeading.Text = heading;
+        ChoiceList.ItemsSource = rows;
+        ChoicePanel.Visibility = rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         var directions = hasData ? _advisor.Directions(run) : [];
+        DirectionHeading.Text = target is null ? "덱 방향" : "목표 덱";
         DirectionList.ItemsSource = directions
             .Select(d => new Row(d.Tier, TierBrush(d.Tier), $"{d.Name} · 진행 {d.Progress}%",
                 d.NextCards.Count > 0 ? $"{d.Summary}\n다음 목표: {string.Join(", ", d.NextCards)}" : d.Summary)).ToList();
         DirectionPanel.Visibility = directions.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         var tiers = hasData ? _advisor.TierList(character!) : [];
+        TierHeading.Text = target is null ? "덱 티어리스트" : "덱 티어리스트 · 눌러서 목표 덱 변경";
         TierList.ItemsSource = tiers
-            .Select(a => new Row(a.Tier, TierBrush(a.Tier), a.Name,
-                $"{a.Summary}\n핵심: {string.Join(", ", a.CoreCards.Take(CoreCardsShown).Select(_advisor.Name))}")).ToList();
+            .Select(a => new Row(a.Tier, TierBrush(a.Tier), a.Id == target?.Id ? $"{a.Name} · 목표" : a.Name,
+                $"{a.Summary}\n핵심: {string.Join(", ", a.CoreCards.Take(CoreCardsShown).Select(_advisor.Name))}", a.Id)).ToList();
         TierPanel.Visibility = tiers.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // 지금 떠 있는 선택 화면의 제목과 추천 줄들. 모르는 종류의 선택이면 빈 목록.
+    private (string Heading, List<Row> Rows) ChoiceRows(RunContext run, GameChoice choice)
+    {
+        string count = choice.Max <= 1 ? "" : choice.Min == choice.Max ? $" · {choice.Max}개 선택" : $" · {choice.Max}개까지 선택";
+        ChoiceAdvice advice;
+        string heading;
+        switch (choice.Kind)
+        {
+            case GameChoice.Cards:
+                advice = _advisor!.Cards(run, choice.Options, choice.Min, choice.Max);
+                heading = choice.InCombat ? "카드 선택 · 전투 중이라 덱 기준 점수는 참고용" : "카드 선택" + count;
+                break;
+            case GameChoice.Relics:
+                advice = _advisor!.Relics(run, choice.Options, choice.Min, choice.Max);
+                heading = "유물 선택" + count;
+                break;
+            case GameChoice.Upgrade:
+                advice = _advisor!.Upgrades(run, choice.Options, choice.Max);
+                heading = "강화 추천" + count;
+                break;
+            default:
+                return ("", []);
+        }
+
+        var rows = advice.Options
+            .Take(choice.Kind == GameChoice.Upgrade ? UpgradeRowsShown : int.MaxValue)
+            .Select(a => new Row(a.Grade, GradeBrushes[a.Grade], $"{(a.Pick && !choice.InCombat ? "✔ " : "")}{a.Name}  {a.Score}점",
+                choice.Kind == GameChoice.Upgrade ? UpgradeText(a.Note) : a.Note))
+            .ToList();
+        // 전투 중 선택은 덱에 남지 않는 경우가 많아, 덱 기준 점수로 넘기라고 하지 않는다.
+        if (advice.Skip && !choice.InCombat)
+            rows.Insert(0, new Row("–", GradeBrushes["D"], "✔ 넘기기 추천", "지금 덱에 도움이 되는 선택지가 없습니다."));
+        return (heading, rows);
+    }
+
+    // 강화 변화(예: "Damage+2, cost-1, text becomes ...")를 한글로 바꾼다. 바뀐 문구 전체는 길어서 "효과 변경"으로 줄인다.
+    private static string UpgradeText(string change)
+    {
+        int text = change.IndexOf("text becomes", StringComparison.Ordinal);
+        if (text >= 0) change = change[..text] + "효과 변경";
+        return Regex.Replace(change, "[A-Za-z]+", m =>
+            UpgradeTerms.GetValueOrDefault(m.Value.EndsWith("Power") ? m.Value[..^"Power".Length] : m.Value, m.Value));
     }
 
     private static Brush TierBrush(string tier) => GradeBrushes.GetValueOrDefault(tier, GradeBrushes["D"]);

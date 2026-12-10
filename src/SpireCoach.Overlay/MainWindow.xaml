@@ -1,4 +1,4 @@
-﻿<Window x:Class="SpireCoach.Overlay.MainWindow"
+<Window x:Class="SpireCoach.Overlay.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="SpireCoach" Width="340" SizeToContent="Height"
@@ -25,6 +25,17 @@
                 </StackPanel>
             </Grid>
         </DataTemplate>
+        <!-- 눌러서 목표 덱으로 정할 수 있는 티어리스트 한 줄. 버튼이라 창 끌기와 겹치지 않는다. -->
+        <DataTemplate x:Key="TierRow">
+            <Button Tag="{Binding Key}" Click="OnTierClick" Cursor="Hand" HorizontalContentAlignment="Stretch" Foreground="#F2EDE4"
+                    Content="{Binding}" ContentTemplate="{StaticResource Row}">
+                <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                        <ContentPresenter />
+                    </ControlTemplate>
+                </Button.Template>
+            </Button>
+        </DataTemplate>
         <Style x:Key="Heading" TargetType="TextBlock">
             <Setter Property="FontSize" Value="11" />
             <Setter Property="FontWeight" Value="Bold" />
@@ -38,23 +49,25 @@
             <DockPanel>
                 <Button DockPanel.Dock="Right" Content="✕" Click="OnClose" ToolTip="닫기"
                         Width="22" Height="22" Padding="0" Background="Transparent" BorderThickness="0" Foreground="#B5AFA3" />
+                <Button x:Name="ModeButton" DockPanel.Dock="Right" Click="OnToggleMode" Margin="0,0,6,0" Padding="6,1" FontSize="11"
+                        ToolTip="유연성: 고른 카드에 따라 덱 방향을 정해 갑니다. 대깨: 정한 덱 하나에 맞춰 추천합니다." />
                 <TextBlock x:Name="CharacterText" Text="SpireCoach" FontSize="16" FontWeight="Bold" />
             </DockPanel>
             <TextBlock x:Name="StatusText" FontSize="11" Foreground="#B5AFA3" TextWrapping="Wrap" />
-            <Button x:Name="GenerateButton" Content="덱 데이터 생성 (Claude API, 최초 1회)" Click="OnGenerate"
+            <Button x:Name="GenerateButton" Content="덱·유물 데이터 생성 (Claude API, 최초 1회)" Click="OnGenerate"
                     Visibility="Collapsed" Margin="0,8,0,0" Padding="8,4" />
 
-            <StackPanel x:Name="RewardPanel" Visibility="Collapsed">
-                <TextBlock x:Name="RewardHeading" Style="{StaticResource Heading}" />
-                <ItemsControl x:Name="RewardList" ItemTemplate="{StaticResource Row}" />
+            <StackPanel x:Name="ChoicePanel" Visibility="Collapsed">
+                <TextBlock x:Name="ChoiceHeading" Style="{StaticResource Heading}" />
+                <ItemsControl x:Name="ChoiceList" ItemTemplate="{StaticResource Row}" />
             </StackPanel>
             <StackPanel x:Name="DirectionPanel" Visibility="Collapsed">
-                <TextBlock Text="덱 방향" Style="{StaticResource Heading}" />
+                <TextBlock x:Name="DirectionHeading" Style="{StaticResource Heading}" />
                 <ItemsControl x:Name="DirectionList" ItemTemplate="{StaticResource Row}" />
             </StackPanel>
             <StackPanel x:Name="TierPanel" Visibility="Collapsed">
-                <TextBlock Text="덱 티어리스트" Style="{StaticResource Heading}" />
-                <ItemsControl x:Name="TierList" ItemTemplate="{StaticResource Row}" />
+                <TextBlock x:Name="TierHeading" Style="{StaticResource Heading}" />
+                <ItemsControl x:Name="TierList" ItemTemplate="{StaticResource TierRow}" />
             </StackPanel>
         </StackPanel>
     </Border>
