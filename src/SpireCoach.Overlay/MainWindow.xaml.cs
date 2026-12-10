@@ -17,7 +17,6 @@ public sealed record Row(string Badge, Brush BadgeColor, string Title, string De
 /// </summary>
 public partial class MainWindow : Window
 {
-    private const int SkipThreshold = 45;     // 점. 보상 중 최고 점수가 이보다 낮으면 넘기기를 권한다
     private const int CoreCardsShown = 4;     // 장. 티어리스트 한 줄에 보여 줄 핵심 카드 수
     private const double ScreenMargin = 20;   // 픽셀. 처음 띄울 때 화면 오른쪽 위 모서리와의 간격
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(500);
@@ -167,17 +166,15 @@ public partial class MainWindow : Window
                 : "이 캐릭터의 덱 데이터가 아직 없습니다.");
         StatusText.Visibility = StatusText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        var rewards = hasData && _state!.Reward is { Count: > 0 } offered
-            ? _advisor.ScoreRewards(character!, _state.Deck, offered)
-            : [];
-        RewardHeading.Text = rewards.Count > 0 && rewards[0].Score < SkipThreshold
-            ? "카드 보상 · 모두 낮음, 넘기기 권장"
-            : "카드 보상";
+        var run = new RunContext(character ?? "", _state?.Deck ?? [], []);
+        var advice = hasData && _state!.Reward is { Count: > 0 } offered ? _advisor.Cards(run, offered, 0, 1) : null;
+        var rewards = advice?.Options ?? [];
+        RewardHeading.Text = advice is { Skip: true } ? "카드 보상 · 모두 낮음, 넘기기 권장" : "카드 보상";
         RewardList.ItemsSource = rewards
             .Select(r => new Row(r.Grade, GradeBrushes[r.Grade], $"{r.Name}  {r.Score}점", r.Note)).ToList();
         RewardPanel.Visibility = rewards.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        var directions = hasData ? _advisor.Directions(character!, _state!.Deck) : [];
+        var directions = hasData ? _advisor.Directions(run) : [];
         DirectionList.ItemsSource = directions
             .Select(d => new Row(d.Tier, TierBrush(d.Tier), $"{d.Name} · 진행 {d.Progress}%",
                 d.NextCards.Count > 0 ? $"{d.Summary}\n다음 목표: {string.Join(", ", d.NextCards)}" : d.Summary)).ToList();

@@ -127,17 +127,64 @@ try
 
     var advisor = new Advisor(testCatalog, built);
     Check(advisor.TierList("HERO").Select(a => a.Tier).SequenceEqual(["S", "B"]), "advisor: tier list sorted, character id is case-insensitive");
-    var early = advisor.ScoreRewards("HERO", ["STRIKE", "STRIKE"], ["LIMIT", "WALL"]);
-    Check(early[0] is { Id: "WALL", Score: 65 } && early[1].Score == 55, "advisor: no direction yet -> base scores (starter cards ignored)");
-    var committed = advisor.ScoreRewards("HERO", ["STRIKE", "FLEX", "FLEX", "FLEX", "FLEX"], ["LIMIT", "WALL", "SWIFT"]);
+    RunContext Run(string[] deck, string[]? relics = null, AdvisorMode mode = AdvisorMode.Flexible, string? target = null) =>
+        new("HERO", deck, relics ?? [], mode, target);
+
+    // 유연성 모드: 고른 것에 따라 방향이 정해진다
+    var early = advisor.Cards(Run(["STRIKE", "STRIKE"]), ["LIMIT", "WALL"], 0, 1).Options;
+    Check(early[0] is { Id: "WALL", Score: 65, Pick: true } && early[1] is { Score: 55, Pick: false },
+        "advisor: no direction yet -> base scores (starter cards ignored), best one picked");
+    var committed = advisor.Cards(Run(["STRIKE", "FLEX", "FLEX", "FLEX", "FLEX"]), ["LIMIT", "WALL", "SWIFT"], 0, 1).Options;
     Check(committed[0] is { Id: "LIMIT", Score: 100, Grade: "S" }, "advisor: committed deck raises the on-plan card to its fit");
     Check(committed.Single(a => a.Id == "WALL").Score == 50, "advisor: off-plan card is penalised");
     Check(committed.Single(a => a.Id == "SWIFT").Name == "SWIFT_KO", "advisor: colorless card is scored and named");
-    var direction = advisor.Directions("HERO", ["FLEX", "FLEX"]);
+    var direction = advisor.Directions(Run(["FLEX", "FLEX"]));
     Check(direction.Count == 1 && direction[0] is { Name: "힘", Progress: 50 } && direction[0].NextCards.SequenceEqual(["LIMIT_KO"]),
         "advisor: direction shows progress and missing core cards");
-    Check(advisor.Directions("HERO", ["STRIKE"]) is [{ Tier: "S", Progress: 0 }], "advisor: no evidence -> best tier deck at 0%");
-    Check(advisor.ScoreRewards("NOBODY", [], ["WHAT"]) is [{ Score: 50, Note: "데이터 없음" }], "advisor: unknown character and card do not throw");
+    Check(advisor.Directions(Run(["STRIKE"])) is [{ Tier: "S", Progress: 0 }], "advisor: no evidence -> best tier deck at 0%");
+    Check(advisor.Cards(new("NOBODY", [], []), ["WHAT"], 0, 1).Options is [{ Score: 50, Note: "데이터 없음" }],
+        "advisor: unknown character and card do not throw");
+
+    // 넘기기와 여러 장 선택
+    Check(advisor.Cards(Run([]), ["STRIKE"], 0, 1) is { Skip: true, Options: [{ Pick: false, Score: 20 }] }, "advisor: weak reward -> skip");
+    Check(advisor.Cards(Run([]), ["STRIKE"], 1, 1) is { Skip: false, Options: [{ Pick: true }] }, "advisor: forced choice is never skipped");
+    var four = advisor.Cards(Run(["STRIKE"]), ["LIMIT", "WALL", "POKE", "SWIFT"], 0, 1);
+    Check(four.Options.Count == 4 && four.Options.Count(a => a.Pick) == 1 && four.Options[0].Id == "SWIFT", "advisor: four options, one pick");
+    var two = advisor.Cards(Run(["STRIKE"]), ["LIMIT", "WALL", "POKE", "SWIFT"], 0, 2);
+    Check(two.Options.Where(a => a.Pick).Select(a => a.Id).SequenceEqual(["SWIFT", "WALL"]) && !two.Skip, "advisor: pick two of four");
+    var partial = advisor.Cards(Run([]), ["STRIKE", "WALL", "STRIKE"], 0, 3);
+    Check(partial.Options.Count(a => a.Pick) == 1 && partial.Options.Count == 3, "advisor: stops picking when the rest would hurt the deck");
+    Check(advisor.Cards(Run([]), ["STRIKE", "POKE"], 2, 2).Options.All(a => a.Pick), "advisor: n of n -> everything picked");
+    var synergy = advisor.Cards(Run(["FLEX", "FLEX"]), ["FLEX", "FLEX", "LIMIT", "WALL"], 0, 3);
+    Check(synergy.Options.Where(a => a.Pick).Select(a => a.Id).SequenceEqual(["FLEX", "FLEX", "LIMIT"]) && synergy.Options[2].Score == 100,
+        "advisor: later picks are rescored with earlier picks in the deck");
+
+    // 대깨 모드: 정한 덱 하나에 맞춘다
+    var blockRun = Run(["STRIKE"], mode: AdvisorMode.Committed, target: "block");
+    Check(advisor.Cards(blockRun, ["LIMIT", "WALL"], 0, 1).Options is [{ Id: "WALL", Score: 95, Pick: true }, { Id: "LIMIT", Score: 40 }],
+        "advisor: committed mode scores for the chosen deck from the first floor");
+    Check(advisor.Cards(blockRun, ["LIMIT"], 0, 1).Skip && !advisor.Cards(Run(["STRIKE"]), ["LIMIT"], 0, 1).Skip,
+        "advisor: card that the flexible mode takes is skipped when it does not fit the chosen deck");
+    Check(advisor.Directions(Run(["FLEX", "FLEX"], mode: AdvisorMode.Committed, target: "block")) is [{ Name: "방어", Progress: 0 }],
+        "advisor: committed mode shows only the chosen deck");
+    Check(advisor.Target(Run(["WALL"], mode: AdvisorMode.Committed))?.Id == "block" && advisor.Target(Run([], mode: AdvisorMode.Committed, target: "gone"))?.Id == "strength"
+          && advisor.Target(Run(["WALL"])) is null,
+        "advisor: default target = closest deck, then best tier; none in flexible mode");
+
+    // 유물
+    Check(advisor.Relics(Run([]), ["GIRYA", "ANCHOR", "WHO"], 0, 1).Options is
+            [{ Id: "ANCHOR", Name: "ANCHOR_KO", Score: 70, Pick: true }, { Id: "WHO", Score: 50, Note: "데이터 없음" }, { Id: "GIRYA", Score: 40 }],
+        "advisor: relics scored by base value without a direction");
+    Check(advisor.Relics(Run([], mode: AdvisorMode.Committed, target: "strength"), ["GIRYA", "ANCHOR"], 0, 1).Options is
+            [{ Id: "GIRYA", Score: 100, Pick: true }, { Id: "ANCHOR", Score: 70 }],
+        "advisor: relic that fits the chosen deck wins, others keep their base value");
+    Check(advisor.Directions(Run([], relics: ["GIRYA"])) is [{ Name: "힘", Progress: 25 }], "advisor: owned relics count as direction evidence");
+
+    // 강화
+    var upgrades = advisor.Upgrades(Run(["STRIKE", "FLEX", "FLEX", "WALL"]), ["STRIKE", "FLEX", "FLEX", "WALL"], 1);
+    Check(upgrades.Options.Select(a => a.Id).SequenceEqual(["FLEX", "WALL", "STRIKE"]) && upgrades.Options[0] is { Score: 75, Pick: true }
+          && !upgrades.Options[1].Pick && !upgrades.Skip,
+        $"advisor: upgrade ranks by upgrade value and card value, duplicates merged ({string.Join(", ", upgrades.Options.Select(a => $"{a.Id} {a.Score}"))})");
 }
 finally
 {
