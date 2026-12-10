@@ -43,6 +43,8 @@ else
     Check(catalog.Cards.Count(c => c.Pool == "ironclad") == 90, "catalog: ironclad pool has 90 cards");
     Check(catalog.CharacterPools.Contains("ironclad") && !catalog.CharacterPools.Contains("colorless"), "catalog: character pools");
     Check(catalog.Cards.Count(c => c.Cost == "?") * 20 < catalog.Cards.Count, "catalog: under 5% of cards have unread stats");
+    Check(catalog.CharacterPools.All(p => catalog.CharacterNames.ContainsKey(p.ToUpperInvariant())),
+        $"catalog: every character has a Korean name ({string.Join(", ", catalog.CharacterPools.Select(p => catalog.CharacterNames.GetValueOrDefault(p.ToUpperInvariant(), "?")))})");
 }
 
 // --- 생성 결과 검증, 캐시, 추천 (가짜 모델 사용: 토큰을 쓰지 않는다) ---

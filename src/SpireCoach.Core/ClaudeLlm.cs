@@ -20,6 +20,7 @@ public sealed class ClaudeLlm : ILlm
     private const string Model = "claude-opus-5-5";
     private const int MaxOutputTokens = 64000; // 토큰. 사고 토큰 포함이라 넉넉히 둔다
     private const int MaxWebSearches = 8;      // 요청 한 번에 허용하는 검색 횟수
+    private static readonly TimeSpan RequestTimeout = TimeSpan.FromMinutes(10); // 요청 하나가 이보다 길어지면 취소한다
 
     private readonly AnthropicClient _client = new();
 
@@ -44,8 +45,10 @@ public sealed class ClaudeLlm : ILlm
         };
 
         // 출력이 길어 HTTP 타임아웃을 피하려고 스트리밍으로 받는다. 재시도는 SDK 기본값(2회)에 맡긴다.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(RequestTimeout);
         var text = new StringBuilder();
-        await foreach (var streamEvent in _client.Messages.CreateStreaming(parameters, cancellationToken: ct))
+        await foreach (var streamEvent in _client.Messages.CreateStreaming(parameters, cancellationToken: timeout.Token))
         {
             if (streamEvent.TryPickContentBlockDelta(out var block) && block.Delta.TryPickText(out var delta))
             {

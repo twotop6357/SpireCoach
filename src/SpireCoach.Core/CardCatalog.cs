@@ -20,14 +20,22 @@ public sealed record CardCatalog(IReadOnlyList<CardInfo> Cards, IReadOnlyList<st
     private static readonly HashSet<string> Formatters =
         ["diff", "inverseDiff", "plural", "energyIcons", "starIcons", "show", "choose", "percentMore", "percentLess"];
 
+    /// <summary>캐릭터 ID(예: IRONCLAD) → 한글 이름.</summary>
+    public IReadOnlyDictionary<string, string> CharacterNames { get; init; } = new Dictionary<string, string>();
+
     /// <summary>게임을 실행하지 않고 PCK(이름·설명)와 어셈블리(수치·카드풀)를 읽어 목록을 만든다.</summary>
     public static CardCatalog Build(GameInstall game)
     {
-        Dictionary<string, string> english, korean;
+        const string titleSuffix = ".title";
+        var noVars = new Dictionary<string, decimal>();
+        Dictionary<string, string> english, korean, characterNames;
         using (var pck = new PckArchive(game.PckPath))
         {
             english = ReadStrings(pck.ReadText("localization/eng/cards.json"));
             korean = ReadStrings(pck.ReadText("localization/kor/cards.json"));
+            characterNames = ReadStrings(pck.ReadText("localization/kor/characters.json"))
+                .Where(p => p.Key.EndsWith(titleSuffix))
+                .ToDictionary(p => p.Key[..^titleSuffix.Length], p => Render(p.Value, noVars));
         }
 
         using var il = new CardIlReader(game.AssemblyPath);
@@ -51,7 +59,7 @@ public sealed record CardCatalog(IReadOnlyList<CardInfo> Cards, IReadOnlyList<st
                     Render(english.GetValueOrDefault(id + ".description", ""), vars)));
             }
         }
-        return new CardCatalog(cards, pools.Keys.Where(characters.Contains).ToList());
+        return new CardCatalog(cards, pools.Keys.Where(characters.Contains).ToList()) { CharacterNames = characterNames };
     }
 
     /// <summary>카드 클래스 이름을 게임과 같은 규칙으로 ID로 바꾼다(PactsEnd → PACTS_END).</summary>

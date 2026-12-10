@@ -96,7 +96,8 @@ public sealed class Advisor(CardCatalog catalog, MetaFile meta)
     private PoolMeta? Pool(string character) =>
         meta.Pools.FirstOrDefault(p => p.Pool.Equals(character, StringComparison.OrdinalIgnoreCase));
 
-    private string Name(string id) => _cards.TryGetValue(id, out var card) ? card.NameKo : id;
+    /// <summary>카드 ID의 한글 이름. 모르는 ID면 ID 그대로.</summary>
+    public string Name(string id) => _cards.TryGetValue(id, out var card) ? card.NameKo : id;
 
     private static int TierRank(string tier) => "SABC".IndexOf(tier, StringComparison.Ordinal) is var i and >= 0 ? i : 9;
 }

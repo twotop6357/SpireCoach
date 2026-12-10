@@ -15,6 +15,7 @@ public sealed class MetaService(MetaStore store, MetaGenerator generator)
     {
         var meta = store.Load(gameVersion);
         var wanted = new[] { characterPool, MetaGenerator.ColorlessPool }
+            .Distinct()
             .Where(p => meta.Pools.All(m => m.Pool != p) && catalog.Cards.Any(c => c.Pool == p))
             .ToList();
         if (wanted.Count == 0) return meta;
