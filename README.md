@@ -2,7 +2,7 @@
 
 Slay the Spire 2 도우미 오버레이입니다. 게임에서 고른 캐릭터와 덱, 유물, 지금 떠 있는 선택 화면을 감지해 그 캐릭터의 덱 티어리스트와 카드·유물·강화·제거 추천 점수, 상점 상품 점수, 덱 방향 조언을 게임 화면 위에 보여 줍니다.
 
-> 상태: 프로토타입입니다. 카드·유물 추출, 점수 계산, 오버레이 화면은 검증했지만 게임 안에서의 모드 동작과 실제 Claude API 생성은 아직 확인하지 않았습니다.
+> 상태: 프로토타입입니다. 카드·유물 추출, 점수 계산, 오버레이 화면은 검증했지만 게임 안에서의 모드 동작은 아직 확인하지 않았습니다.
 
 ![오버레이 화면](docs/images/overlay.png)
 
@@ -28,6 +28,7 @@ Slay the Spire 2 도우미 오버레이입니다. 게임에서 고른 캐릭터�
 - 상점: 상점을 열면 팔고 있는 카드와 유물을 내 덱 기준 점수가 높은 순으로 6개까지 보여 줍니다. 가격과 가진 골드는 반영하지 않아 무엇을 살지 정해 주지는 않습니다.
 - 창 이동: 오버레이의 아무 곳이나 끌어 옮길 수 있습니다. 위치는 저장하지 않아 다시 켜면 화면 오른쪽 위로 돌아갑니다.
 - 덱 방향 조언: 어느 덱으로 가고 있는지를 진행도(%)와 다음에 노릴 카드로 보여 줍니다. 대깨 모드에서는 목표 덱만 보여 줍니다.
+- 덱 운영법: 덱 방향이나 티어리스트의 덱에 마우스를 올리면 어떤 키 카드를 어떻게 쓰는지 한두 문장으로 보여 줍니다.
 - 설치 마법사: `SpireCoachSetup.exe`가 설치된 게임의 위치와 버전, 설치된 SpireCoach 버전을 먼저 보여 주고, 이 저장소의 최신 릴리스를 확인해 내려받아 설치하거나 업데이트합니다.
 - 덱 데이터 동봉: 배포판에 Claude로 미리 만든 덱 데이터(덱 아키타입·티어·카드 점수·강화 가치·유물 점수)가 들어 있어, 받은 사람은 Claude 계정이나 비용 없이 씁니다. 추천 계산에는 토큰을 쓰지 않습니다. 게임이 패치되어도 데이터를 계속 쓰고, 데이터를 만든 게임 버전이 설치된 게임과 다르면 오버레이가 알려 줍니다.
 
@@ -81,15 +82,15 @@ docs/images/              # README 이미지
 - 인터넷 없이 설치: `SpireCoachSetup.exe --package <SpireCoach.zip 경로>`로 실행하면 내려받지 않고 그 파일을 설치합니다.
 - 배포(저장소 관리자):
   1. `ant auth login`을 실행하거나 환경 변수 `ANTHROPIC_API_KEY`를 설정합니다(키를 파일에 적지 않습니다).
-  2. `dotnet run --project tools/SpireCoach.Generate`로 무엇이 만들어질지 확인한 뒤, `dotnet run --project tools/SpireCoach.Generate -- --run`으로 모든 캐릭터의 덱 데이터를 `data\meta.json`에 만들어 커밋합니다. 게임을 켤 필요는 없고(설치는 되어 있어야 함), `--run`을 붙였을 때만 Claude API를 호출합니다. 캐릭터 하나에 2~6분쯤 걸리고, 도중에 끊겨도 만든 것까지는 저장되어 다시 실행하면 남은 것만 만듭니다. 게임 패치에 맞춰 새로 만들려면 `data\meta.json`을 지우고 다시 실행합니다. 오버레이의 **덱·유물 데이터 생성** 버튼으로 만든 `%LOCALAPPDATA%\SpireCoach\meta.json`을 복사해도 됩니다.
+  2. `dotnet run --project tools/SpireCoach.Generate`로 무엇이 만들어질지 확인한 뒤, `dotnet run --project tools/SpireCoach.Generate -- --run`으로 모든 캐릭터의 덱 데이터를 `data\meta.json`에 만들어 커밋합니다. 게임을 켤 필요는 없고(설치는 되어 있어야 함), `--run`을 붙였을 때만 Claude API를 호출합니다. 캐릭터 하나에 2~6분쯤 걸리고, 도중에 끊겨도 만든 것까지는 저장되어 다시 실행하면 남은 것만 만듭니다. 게임 패치에 맞춰 새로 만들려면 `data\meta.json`을 지우고 다시 실행합니다. 오버레이에는 데이터를 생성하는 기능이 없습니다.
   3. `Directory.Build.props`의 버전을 올리고 `powershell -ExecutionPolicy Bypass -File tools\release.ps1`을 실행합니다. `dist\SpireCoach.zip`과 `dist\SpireCoachSetup.exe`가 만들어집니다. 저장소가 아주 깊은 폴더에 있으면 경로 길이 제한(260자)으로 실패하니 짧은 경로에 둡니다.
   4. `dist\SpireCoachSetup.exe --package dist\SpireCoach.zip`으로 설치를 확인한 뒤, 스크립트가 마지막에 출력한 `gh release create` 명령으로 릴리스를 올립니다. 설치 마법사가 릴리스를 읽으려면 저장소가 공개여야 합니다.
 - 개발용 설치: `powershell -ExecutionPolicy Bypass -File tools\install-mod.ps1`은 소스에서 빌드해 모드와 오버레이를 바로 설치합니다(.NET 10 런타임 필요, 덱 데이터는 넣지 않음).
-- 비용: 덱 데이터 생성은 웹 조사 1회, 카드풀 7개(캐릭터 6, 공용 1), 캐릭터별 유물 6회로 Claude API를 14번 호출합니다. 전체 비용은 10~24달러로 추정합니다(실측 전). 배포판을 받은 사람에게는 비용이 들지 않습니다.
+- 비용: 덱 데이터 생성은 웹 조사 1회, 카드풀 7개(캐릭터 6, 공용 1), 캐릭터별 유물 6회와 덱 운영법 6회로 Claude API를 20번 호출합니다. 전체 비용은 10~24달러로 추정합니다(실측 전). 배포판을 받은 사람에게는 비용이 들지 않습니다.
 - 직접 실행: 게임 없이 오버레이만 띄우려면 `dotnet run --project src/SpireCoach.Overlay -c Release`를 실행합니다. 이렇게 띄운 오버레이는 런이 없어도 보이고 게임을 꺼도 남습니다. 오버레이는 한 번에 하나만 뜹니다.
 - 조작: 창을 끌어서 옮기고, 오른쪽 위 ✕로 닫습니다. 닫은 오버레이는 게임을 다시 켤 때 다시 뜹니다. 위쪽 탭으로 유연성 모드와 대깨 모드를 바꾸고, 대깨 모드에서는 티어리스트의 덱을 눌러 목표 덱을 정합니다.
 - 데이터 위치: `%LOCALAPPDATA%\SpireCoach\`
-  - `meta.json`: 덱 데이터. 설치 마법사가 배포판의 것을 넣습니다. 지우면 데이터가 없는 상태가 되어 생성 버튼이 다시 나타납니다.
+  - `meta.json`: 덱 데이터. 설치 마법사가 배포판의 것을 넣습니다. 지우면 추천이 나오지 않으니 설치 마법사로 다시 설치합니다.
   - `state.json`: 모드가 쓰는 현재 상태. 형식은 `{"character":"IRONCLAD","deck":["BASH"],"relics":["BURNING_BLOOD"],"choice":{"kind":"cards","options":["ANGER"],"min":0,"max":1,"inCombat":false}}`입니다. `kind`는 `cards`(카드 선택), `relics`(유물 선택), `upgrade`(강화), `remove`(제거), `shop`(상점, 유물 ID 앞에 `relic:`이 붙음) 중 하나이고, 선택 화면이 없으면 `choice`는 `null`입니다.
   - `overlay.log`, `setup.log`: 오버레이와 설치 마법사의 오류 로그.
   - `app\`: 설치된 오버레이 실행 파일과 설치 버전(`version.txt`). 지우면 게임을 켜도 오버레이가 자동으로 뜨지 않습니다.

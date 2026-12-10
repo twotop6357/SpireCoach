@@ -30,7 +30,8 @@ public sealed record ChoiceAdvice(IReadOnlyList<OptionAdvice> Options, bool Skip
 /// <summary>지금 덱이 향하고 있는 덱 방향 하나.</summary>
 /// <param name="Progress">그 방향으로 굳은 정도(0~100).</param>
 /// <param name="NextCards">아직 없는 핵심 카드 이름. 중요한 순서.</param>
-public sealed record DeckDirection(string Name, string Tier, int Progress, string Summary, IReadOnlyList<string> NextCards);
+/// <param name="Guide">이 덱의 운영법. 없으면 빈 문자열.</param>
+public sealed record DeckDirection(string Name, string Tier, int Progress, string Summary, IReadOnlyList<string> NextCards, string Guide = "");
 
 /// <summary>캐시된 생성 결과만으로 추천을 계산한다. 모델을 부르지 않는다.</summary>
 public sealed class Advisor(CardCatalog catalog, MetaFile meta)
@@ -80,7 +81,7 @@ public sealed class Advisor(CardCatalog catalog, MetaFile meta)
             ? [target]
             : Ranked(pool, commitment).Where((a, index) => commitment[a.Id] > 0 || index == 0).Take(2);
         return shown.Select(a => new DeckDirection(a.Name, a.Tier, (int)Math.Round(commitment[a.Id] * 100), a.Summary,
-            a.CoreCards.Where(id => !run.Deck.Contains(id)).Take(MaxNextCards).Select(Name).ToList())).ToList();
+            a.CoreCards.Where(id => !run.Deck.Contains(id)).Take(MaxNextCards).Select(Name).ToList(), a.Guide ?? "")).ToList();
     }
 
     /// <summary>

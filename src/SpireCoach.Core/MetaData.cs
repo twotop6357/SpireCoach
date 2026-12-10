@@ -7,7 +7,8 @@ namespace SpireCoach.Core;
 /// <param name="Id">카드 적합도에서 가리키는 짧은 키.</param>
 /// <param name="Tier">완성된 덱의 강함. S, A, B, C 중 하나.</param>
 /// <param name="CoreCards">이 덱을 정의하는 카드 ID. 중요한 순서.</param>
-public sealed record Archetype(string Id, string Name, string Tier, string Summary, IReadOnlyList<string> CoreCards);
+/// <param name="Guide">어떤 키 카드를 어떻게 쓰는지 한두 문장. null이면 아직 만들지 않았고, 빈 문자열이면 만들었지만 모델이 빠뜨렸다.</param>
+public sealed record Archetype(string Id, string Name, string Tier, string Summary, IReadOnlyList<string> CoreCards, string? Guide = null);
 
 /// <summary>카드 한 장의 추천 점수.</summary>
 /// <param name="Base">방향이 없는 초반 덱 기준 픽 가치(0~100).</param>
