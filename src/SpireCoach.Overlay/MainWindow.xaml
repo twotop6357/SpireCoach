@@ -5,7 +5,7 @@
         WindowStyle="None" AllowsTransparency="True" Background="Transparent" ResizeMode="NoResize"
         Topmost="True" ShowActivated="False"
         FontFamily="Malgun Gothic" FontSize="13" Foreground="#F2EDE4"
-        MouseLeftButtonDown="OnDrag" Loaded="OnLoaded" Closed="OnClosed">
+        MouseLeftButtonDown="OnDrag" Closed="OnClosed">
     <Window.Resources>
         <!-- 등급 배지 + 제목 + 설명 한 줄. 보상, 덱 방향, 티어리스트가 함께 쓴다. -->
         <DataTemplate x:Key="Row">

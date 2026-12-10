@@ -43,6 +43,7 @@ public static class SpireCoachMod
         RunManager.Instance.RoomEntered += () => Guard(() => Hide(null));
         Guard(() => new Harmony("spirecoach").PatchAll(typeof(SpireCoachMod).Assembly));
         Guard(Export); // 지난 실행에서 남은 상태를 "런 없음"으로 덮어쓴다
+        Guard(OverlayLauncher.Start); // 위에서 상태를 덮어쓴 뒤에 띄워야 지난 런의 화면이 뜨지 않는다
         Log.Info("[SpireCoachMod] Initialized");
     }
 

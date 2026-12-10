@@ -40,6 +40,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _timer = new() { Interval = PollInterval };
     private readonly CancellationTokenSource _closing = new();
     private readonly MetaStore _store = new(MetaStore.DefaultPath);
+    private readonly bool _hideWithoutRun; // true면 런 중이 아닐 때 창을 숨긴다(게임이 띄운 경우)
 
     private GameInstall? _game;
     private CardCatalog? _catalog;
@@ -53,15 +54,19 @@ public partial class MainWindow : Window
     private AdvisorMode _mode = AdvisorMode.Flexible; // 추천 방식. 창을 닫으면 유연성 모드로 돌아간다
     private string? _target;    // 대깨 모드에서 사용자가 고른 목표 덱(아키타입 ID). null이면 지금 덱에 가장 가까운 덱
 
-    public MainWindow()
+    /// <param name="hideWithoutRun">true면 런이 시작될 때 나타나고 런이 없으면 숨는다. 이때는 호출한 쪽이 창을 직접 띄우지 않는다.</param>
+    public MainWindow(bool hideWithoutRun = false)
     {
+        _hideWithoutRun = hideWithoutRun;
         InitializeComponent();
         Left = SystemParameters.WorkArea.Right - Width - ScreenMargin;
         Top = SystemParameters.WorkArea.Top + ScreenMargin;
         _timer.Tick += (_, _) => Poll();
+        // 숨은 채로 시작할 수 있어 Loaded 이벤트를 기다리지 않고 바로 읽기 시작한다. 실패는 LoadAsync가 스스로 기록한다.
+        Dispatcher.InvokeAsync(LoadAsync);
     }
 
-    private async void OnLoaded(object sender, RoutedEventArgs e)
+    private async Task LoadAsync()
     {
         try
         {
@@ -124,6 +129,11 @@ public partial class MainWindow : Window
         if (state.Character != _state?.Character) _target = null; // 다른 캐릭터의 덱은 목표가 될 수 없다
         _stateKey = key;
         _state = state;
+        if (_hideWithoutRun)
+        {
+            if (state.Character is null) Hide();
+            else if (!IsVisible) Show();
+        }
         Render();
     }
 
