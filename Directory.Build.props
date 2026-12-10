@@ -1,0 +1,8 @@
+<Project>
+
+  <PropertyGroup>
+    <!-- 모든 프로젝트의 버전. tools\release.ps1이 이 값을 읽어 릴리스 태그(v0.2.0)와 설치 버전으로 쓴다. -->
+    <Version>0.2.0</Version>
+  </PropertyGroup>
+
+</Project>

@@ -201,8 +201,9 @@ public partial class MainWindow : Window
         StatusText.Text = _notice
             ?? (_state is null ? "게임에서 SpireCoach 모드가 켜져 있어야 합니다. 게임을 실행하면 연결됩니다."
                 : character is null ? "런을 시작하면 캐릭터를 감지합니다."
-                : hasData ? ""
-                : "이 캐릭터의 덱 데이터가 아직 없습니다.");
+                : !hasData ? "이 캐릭터의 덱 데이터가 아직 없습니다."
+                : _meta.GameVersion != _game!.Version ? $"덱 데이터는 게임 {_meta.GameVersion} 기준입니다. 그 뒤 바뀐 카드는 점수가 맞지 않을 수 있습니다."
+                : "");
         StatusText.Visibility = StatusText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         var run = new RunContext(character ?? "", _state?.Deck ?? [], _state?.Relics ?? [], _mode, _target);

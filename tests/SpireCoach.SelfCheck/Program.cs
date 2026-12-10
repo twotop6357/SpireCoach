@@ -140,7 +140,7 @@ try
         "service: character pool without relic scores is incomplete");
     built = await service.EnsureAsync(testCatalog, "v1", "hero", null, CancellationToken.None);
     Check(fake.Calls == 5 && built.Pools[0].Relics?.Count == 2, "service: cache from before relic scores is completed with one call");
-    Check(store.Load("v2").Pools.Count == 0, "store: cache from another game version is ignored");
+    Check(store.Load("v2") is { GameVersion: "v1", Pools.Count: 2 }, "store: data from another game version is kept and reports its version");
     File.WriteAllText(cachePath, "{ broken");
     Check(store.Load("v1").Pools.Count == 0, "store: corrupted cache is treated as empty");
 
@@ -233,6 +233,63 @@ try
 finally
 {
     File.Delete(statePath);
+}
+
+// 업데이트 확인: GitHub 최신 릴리스 응답 읽기
+string ReleaseJson(string tag, string asset, string url) =>
+    $$"""{"tag_name":"{{tag}}","assets":[{"name":"notes.txt","browser_download_url":"https://github.com/o/r/notes.txt"},{"name":"{{asset}}","browser_download_url":"{{url}}"}]}""";
+bool Rejects(Action action)
+{
+    try { action(); return false; }
+    catch (InvalidDataException) { return true; }
+}
+const string packageUrl = "https://github.com/o/r/releases/download/v1.2.3/SpireCoach.zip";
+Check(Release.Parse(ReleaseJson("v1.2.3", Release.PackageName, packageUrl)) is { PackageUrl: packageUrl } release && release.Version == new Version(1, 2, 3),
+    "release: tag and package url read");
+Check(Rejects(() => Release.Parse(ReleaseJson("latest", Release.PackageName, packageUrl))), "release: tag that is not a version is rejected");
+Check(Rejects(() => Release.Parse(ReleaseJson("v1.2.3", "other.zip", packageUrl))), "release: release without the package is rejected");
+Check(Rejects(() => Release.Parse(ReleaseJson("v1.2.3", Release.PackageName, "https://example.com/SpireCoach.zip")))
+    && Rejects(() => Release.Parse(ReleaseJson("v1.2.3", Release.PackageName, "http://github.com/o/r/SpireCoach.zip"))),
+    "release: package url outside GitHub HTTPS is rejected");
+
+// 설치: 배포 묶음을 가짜 게임 폴더와 가짜 데이터 폴더에 설치한다
+var installRoot = Path.Combine(Path.GetTempPath(), $"spirecoach-install-{Guid.NewGuid():N}");
+try
+{
+    string gameDir = Path.Combine(installRoot, "game"), dataDir = Path.Combine(installRoot, "data");
+    string MakePackage(string name, params (string Path, string Text)[] files)
+    {
+        var source = Path.Combine(installRoot, name);
+        foreach (var (path, text) in files)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(source, path))!);
+            File.WriteAllText(Path.Combine(source, path), text);
+        }
+        System.IO.Compression.ZipFile.CreateFromDirectory(source, source + ".zip");
+        return source + ".zip";
+    }
+    Directory.CreateDirectory(dataDir);
+    File.WriteAllText(Path.Combine(dataDir, "meta.json"), "old data");
+    Check(PackageInstaller.InstalledVersion(dataDir) is null, "install: nothing installed -> no version");
+
+    var broken = MakePackage("broken", ("mod/SpireCoach.dll", "dll"), ("app/SpireCoach.Overlay.exe", "exe"), ("meta.json", "new data"));
+    Check(Rejects(() => PackageInstaller.Install(broken, gameDir, dataDir)) && !Directory.Exists(Path.Combine(gameDir, "mods"))
+        && File.ReadAllText(Path.Combine(dataDir, "meta.json")) == "old data", "install: package missing files is rejected and nothing is copied");
+
+    var good = MakePackage("good", ("mod/SpireCoach.dll", "dll"), ("mod/SpireCoach.json", "{}"), ("app/SpireCoach.Overlay.exe", "exe"),
+        ("app/version.txt", "1.2.3\n"), ("meta.json", "new data"));
+    PackageInstaller.Install(good, gameDir, dataDir);
+    Check(File.Exists(Path.Combine(gameDir, "mods", "SpireCoach", "SpireCoach.dll")) && File.Exists(Path.Combine(gameDir, "mods", "SpireCoach", "SpireCoach.json"))
+        && File.Exists(Path.Combine(dataDir, "app", "SpireCoach.Overlay.exe")), "install: mod goes to the game mods folder, overlay to the data folder");
+    Check(File.ReadAllText(Path.Combine(dataDir, "meta.json")) == "new data", "install: shipped deck data replaces the old data");
+    Check(PackageInstaller.InstalledVersion(dataDir) == new Version(1, 2, 3) && !Directory.Exists(Path.Combine(dataDir, "setup-staging")),
+        "install: installed version recorded, staging folder removed");
+    PackageInstaller.Install(good, gameDir, dataDir);
+    Check(PackageInstaller.InstalledVersion(dataDir) == new Version(1, 2, 3), "install: installing over an existing install works");
+}
+finally
+{
+    if (Directory.Exists(installRoot)) Directory.Delete(installRoot, recursive: true);
 }
 
 Console.WriteLine(failed == 0 ? "ALL PASSED" : $"{failed} FAILED");
